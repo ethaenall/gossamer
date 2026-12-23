@@ -66,6 +66,12 @@ pub grid : (i j k : ℤ) → inside i 48 → inside j 48 → inside k 48 →
     inside (eval i j k cell) 110592
 grid i j k hi hj hk = omega (I.linear, hi, hj, hk)
 
+-- Distinct rows within a single grid layer cannot share an address.
+-- The stride must exceed the largest distance between two columns.
+pub rows_ordered : (a b j k layer : ℤ) → inside a 48 → inside b 48 → j I.< k →
+    eval a j layer cell I.< eval b k layer cell
+rows_ordered a b j k layer ha hb before = omega (I.linear, ha, hb, before)
+
 abbrev pub interior : ℤ → Type 0
 interior v = (I.of_nat 1 ≤ v) × (v ≤ I.of_nat 46)
 
