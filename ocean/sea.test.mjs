@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { ocean } from './model.js';
+const bytes = readFileSync('public/ocean.wasm');
+
+test('no impact leaves the tank at rest, and invalid inputs are rejected', async () => {
+  const s = await ocean(bytes);
+  s.reset(96, 0);
+  s.advance(300);
+  assert.deepEqual(s.measure(), { max: 0, min: 0, residual: 0 });
+  for (const args of [[0], [1025], [192, 7], [192, 1, NaN], [128, 2, 0, -1]])
+    assert.throws(() => s.reset(...args), RangeError);
+});
+test('volume stays exact through entry, rebound, reflection and recycling the grid', async () => {
+  const s = await ocean(bytes);
+  for (const [n, r, x, g] of [
+    [96, 4, 0, 16],
+    [192, 6, 12, 8],
+    [320, 2, -6, 32],
+  ]) {
+    s.reset(n, r, x, g);
+    let trough = 0,
+      crest = 0;
+    for (let j = 0; j < 450; j++) {
+      s.advance();
+      const m = s.measure();
+      assert.equal(m.residual, 0);
+      crest = Math.max(crest, m.max);
+      trough = Math.min(trough, m.min);
+      if (s.y >= r) assert.equal(m.max, 0);
+    }
+    assert.ok(crest > 0.1 && trough < -0.1);
+  }
+});
+test('a centered strike is symmetric and sends the first crest outward', async () => {
+  const s = await ocean(bytes);
+  s.reset(192);
+  const peak = () => {
+    const row = s.field.slice(192 * 96 + 96, 192 * 97);
+    return row.indexOf(Math.max(...row));
+  };
+  s.advance(144);
+  const early = peak();
+  assert.ok(early > 0);
+  for (let j = 0; j < 192; j++)
+    for (let i = 0; i < 192; i++) {
+      assert.equal(s.field[j * 192 + i], s.field[i * 192 + j]);
+      assert.equal(s.field[j * 192 + i], s.field[j * 192 + 191 - i]);
+    }
+  s.advance(36);
+  assert.ok(peak() > early + 6);
+  const reference = s.field.slice();
+  s.reset(192);
+  s.advance(180);
+  assert.deepEqual(s.field, reference);
+});

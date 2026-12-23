@@ -15,7 +15,11 @@
     "setup:proof": "sh tools/setup-proof.sh",
     "profile": "node tools/profile.mjs",
     "card": "node tools/card.mjs",
-    "contracts": "node tools/contracts.mjs"
+    "contracts": "node tools/contracts.mjs",
+    "ocean": "node tools/ocean.mjs",
+    "scale": "npm run ocean && node tools/scale.mjs",
+    "test:ocean": "npm run ocean && node --test ocean/sea.test.mjs",
+    "native:ocean": "npm run ocean && node tools/native-ocean.mjs"
   },
   "dependencies": {
     "three": "0.180.0"

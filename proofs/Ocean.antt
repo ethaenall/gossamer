@@ -1,0 +1,18 @@
+-- Each interior face moves height from one column to another.
+-- The list may visit faces in any order, including overlapping cells.
+use native.Int as I
+from native.Int use ℤ, 𝟘, ◌+◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+from gossamer.Contact use push, pull, eval, balance
+
+abbrev pub net : List (ℤ × ℤ) → ℤ
+net [] = 𝟘
+net (f ∷ fs) = (eval f.0 f.1 𝟘 push + eval f.0 f.1 𝟘 pull) + net fs
+
+pub closed : (faces : List (ℤ × ℤ)) → net faces ≡ 𝟘
+closed [] = refl
+closed (f ∷ fs) = omega (I.linear, balance f.0 f.1, closed fs)
+
+pub unchanged : (initial : ℤ) (faces : List (ℤ × ℤ)) → initial + net faces ≡ initial
+unchanged initial faces = omega (I.linear, closed faces)

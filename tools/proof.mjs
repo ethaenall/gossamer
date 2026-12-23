@@ -32,7 +32,8 @@ function antt(cwd, args) {
 
 function project(cwd, input) {
   mkdirSync(cwd + '/src', { recursive: true });
-  writeFileSync(cwd + '/src/Lib.antt', 'pub mod Contact\n');
+  writeFileSync(cwd + '/src/Lib.antt', 'pub mod Contact\npub mod Ocean\n');
+  writeFileSync(cwd + '/src/Ocean.antt', readFileSync('proofs/Ocean.antt'));
   writeFileSync(
     cwd + '/antt-project.json',
     JSON.stringify({
@@ -55,6 +56,7 @@ export function generate() {
     /Contact.antt: \d+ declaration\(s\) admitted, 0 rejected, 0 with holes/,
   );
   assert.ok(summary, ok.log);
+  assert.match(ok.log, /Ocean.antt: 3 declaration\(s\) admitted, 0 rejected, 0 with holes/);
   // Normalization may reuse dependencies locally. The independent proof check
   // above always checks all source modules from scratch, including dependencies.
   const nf = antt(dir, ['nf', '-j', '2', file, 'rules']);
