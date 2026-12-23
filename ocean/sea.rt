@@ -4,6 +4,7 @@ const Q: f32 = 65536.0;
 const SIDE: f32 = 48.0;
 const SPEED: f32 = 10.0;
 const HZ: f32 = 120.0;
+const PATCH: f32 = 2.2;
 struct Sea {
     n: usize,
     substeps: usize,
@@ -15,15 +16,14 @@ struct Sea {
     radius: f32,
     gravity: f32,
     tick: u32,
-    y: f32,
+    y: f64,
     // None keeps the original prescribed trajectory, including its replays.
     body: Option<Floating>,
 }
 
 struct Floating {
     density: f32, // body density divided by water density
-    lift_speed: f32,
-    lift: f32,
+    speed: f64, // vertical velocity at the preceding half step
 }
 
 impl Sea {
@@ -45,10 +45,19 @@ impl Sea {
         }
     }
 
-    // Integrate the wet part of each vertical chord under the *live* surface.
-    // Use the same columns in the denominator so a fully wet body gives 1
-    // even near the resolution limit. Floating mode requires radius >= 1.
+    // Geometric immersion under the live surface, for the inspector.
     fn immersion(&self, dx: f32) -> f32 {
+        let (wet, full) = self.chords(dx, true);
+        if full > 0.0 {
+            (wet / full) as f32
+        } else {
+            0.0
+        }
+    }
+
+    // The force uses the mean plane here. The moving surface enters through
+    // the pressure reaction. Use the same columns for both volume sums.
+    fn chords(&self, dx: f32, live: bool) -> (f64, f64) {
         let r = self.radius;
         let base = (0.5 - self.n as f32 * 0.5) * dx;
         let ix = |v: f32| (((v - base) / dx) as usize).min(self.n - 1);
@@ -63,24 +72,29 @@ impl Sea {
                     continue;
                 }
                 let half = rr.sqrt();
-                let surface = self.h[j * self.n + i] as f32 / Q;
-                wet += (surface - self.y + half).clamp(0.0, 2.0 * half) as f64;
+                let surface = if live {
+                    self.h[j * self.n + i] as f32 / Q
+                } else {
+                    0.0
+                };
+                wet += (surface - self.y as f32 + half).clamp(0.0, 2.0 * half) as f64;
                 full += (2.0 * half) as f64;
             }
         }
-        if full > 0.0 {
-            (wet / full) as f32
-        } else {
-            0.0
-        }
+        (wet, full)
     }
 
-    fn pressure(&mut self, dx: f32) {
+    // For each column the wave potential is (h + P(y))² / 2. Its gradient
+    // gives the head h + P for the water and reaction -P'(y)(h + P) on the
+    // sphere. Read the same frozen heads as the transfer sweep.
+    fn pressure(&mut self, dx: f32) -> f64 {
         self.head.copy_from_slice(&self.h);
-        let cap = self.radius * self.radius - self.y * self.y;
+        let y = self.y as f32;
+        let cap = self.radius * self.radius - y * y;
         if cap <= 0.0 {
-            return;
+            return 0.0;
         }
+        let mut reaction = 0.0_f64;
         let n = self.n;
         let base = (0.5 - n as f32 * 0.5) * dx;
         let extent = cap.sqrt();
@@ -91,35 +105,47 @@ impl Sea {
                 let x = base + i as f32 * dx - self.x;
                 // A smooth, compact cap avoids a singular gradient at the rim.
                 let t = (cap - x * x - z * z).max(0.0) / (self.radius * self.radius);
-                self.head[j * n + i] += (Q * 2.2 * self.radius * t * t) as i32;
+                let k = j * n + i;
+                self.head[k] += (Q * PATCH * self.radius * t * t) as i32;
+                if self.body.is_some() {
+                    // P = PATCH r t² and dt/dy = -2y/r² inside the footprint.
+                    let slope = 4.0 * PATCH * y / self.radius * t;
+                    reaction += slope as f64 * (self.head[k] as f64 / Q as f64);
+                }
             }
         }
+        reaction
     }
 
     fn advance(&mut self) {
+        self.advance_substeps(self.substeps);
+    }
+
+    fn advance_substeps(&mut self, count: usize) {
         let n = self.n;
         let dx = SIDE / n as f32;
         let dt = 1.0 / (HZ * self.substeps as f32);
         let c = SPEED * dt / dx;
         let gain = c * c;
         let keep = 1.0 - 0.48 * dt;
-        for _ in 0..self.substeps {
-            // Gravity stays analytic. Integrate only the buoyant correction
-            // from the start of this substep, before overwriting the surface.
-            let lift = if self.body.is_some() {
-                let fraction = self.immersion(dx);
-                let body = self.body.as_mut().unwrap();
-                let dv = dt * self.gravity * fraction / body.density;
-                body.lift += dt * (body.lift_speed + 0.5 * dv);
-                body.lift_speed += dv;
-                body.lift
-            } else {
-                0.0
-            };
+        for _ in 0..count {
             self.tick += 1;
-            let t = self.tick as f32 * dt;
-            self.y = 11.0 - 0.5 * self.gravity * t * t + lift;
-            self.pressure(dx);
+            if self.body.is_some() {
+                // Leapfrog. Both kicks use the same (y, h) before either
+                // position moves. The body starts from rest at a whole step.
+                let reaction = self.pressure(dx);
+                let (wet, full) = self.chords(dx, false);
+                let body = self.body.as_mut().unwrap();
+                let lift = (wet + reaction) / (full * body.density as f64);
+                let kick = if self.tick == 1 { 0.5 } else { 1.0 };
+                body.speed += kick * dt as f64 * self.gravity as f64 * (lift - 1.0);
+                self.y += dt as f64 * body.speed;
+            } else {
+                // Keep the prescribed replay's f32 parabola and timing.
+                let t = self.tick as f32 * dt;
+                self.y = (11.0 - 0.5 * self.gravity * t * t) as f64;
+                self.pressure(dx);
+            }
             // Every interior face occurs once. The four walls have zero flux.
             for j in 0..n {
                 let start = j * n;

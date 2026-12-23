@@ -16,7 +16,7 @@ Each face receives two signed integers. One comes from the height gradient and t
 
 [AnTT](../proofs/Ocean.antt) proves by induction that the net change from any list of paired transfers is zero over the integers. The WebAssembly build checks integer overflow and narrows the pair with checked conversions. Tests separately sum the actual heights. Neither the proof nor a zero sum establishes that all the right faces were visited or that wave heights are physically accurate.
 
-This is a linear wave tank with a prescribed impact, in scene units. The body does not react to the fluid. A single height per column cannot represent breaking water, rock fracture, vaporization or planetary gravity.
+This is a linear wave tank in scene units. The browser uses a prescribed impact. The [rebound experiment](rebound.md) lets the fluid act back on the sphere. A single height per column cannot represent breaking water, rock fracture, vaporization or planetary gravity.
 
 ## Solver budget
 

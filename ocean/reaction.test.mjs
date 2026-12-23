@@ -37,6 +37,22 @@ test('equal water totals under and away from the sphere produce different motion
   for (const s of [a, b]) assert.equal(s.measure().residual, 0);
 });
 
+test('the first bounce in a still tank stays below release', async () => {
+  const s = await ocean(bytes);
+  s.reset(128, 4, 0, 16, 0.25);
+  const release = s.y;
+  let low = release,
+    high = -Infinity;
+  // On the starter the center reached 16.86 at tick 440.
+  for (let i = 0; i < 480; i++) {
+    s.advance();
+    low = Math.min(low, s.y);
+    if (low < 0) high = Math.max(high, s.y);
+  }
+  assert.ok(low < 0 && high > 0, 'the center must dive and resurface');
+  assert.ok(high <= release + 0.05, 'rebound ' + high);
+});
+
 test('density affects both sides after entry and reset restores the prescribed path', async () => {
   const light = await ocean(bytes),
     dense = await ocean(bytes);

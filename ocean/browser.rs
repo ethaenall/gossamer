@@ -28,11 +28,7 @@ pub fn init_floating(n: usize, radius: f32, x: f32, gravity: f32, density: f32) 
         return false;
     }
     SEA.with(|s| {
-        s.borrow_mut().as_mut().unwrap().body = Some(Floating {
-            density,
-            lift_speed: 0.0,
-            lift: 0.0,
-        });
+        s.borrow_mut().as_mut().unwrap().body = Some(Floating { density, speed: 0.0 });
     });
     true
 }
@@ -50,7 +46,7 @@ pub fn step() {
 }
 #[no_mangle]
 pub fn moon() -> f32 {
-    SEA.with(|s| s.borrow().as_ref().unwrap().y)
+    SEA.with(|s| s.borrow().as_ref().unwrap().y as f32)
 }
 #[no_mangle]
 pub fn heights() -> *const i32 {
