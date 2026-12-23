@@ -2,13 +2,43 @@
   <img src="docs/art/gossamer.webp" alt="Gossamer — water splashing across teal fabric and copper hair" width="100%">
 </picture>
 
-**Water, cloth, and hair in one real-time simulation.** Grab the low corner before the water spills.
+**Drop a moon into an ocean, or catch a spill with a sheet of cloth.** Both simulations run offline. [Open Rattle](https://github.com/openrattleorg/rattle) checks the math they share.
 
-[**Download Catch the Spill**](docs/Gossamer.zip?raw=true) · [**Try Moonfall**](#moonfall) · [Build from source](#build-from-source) · [Solver and benchmarks](docs/solver.md)
+[**Download Moonfall**](https://github.com/ethaenall/gossamer/raw/refs/heads/main/docs/Moonfall.zip) · [**Download Catch the Spill**](https://github.com/ethaenall/gossamer/raw/refs/heads/main/docs/Gossamer.zip) · [Pick a starter PR](#pick-a-starter-pr) · [Build from source](#build-from-source)
 
-Unzip it and open `Gossamer.html` in a WebGL 2 browser. It runs offline. If you have reduced motion turned on, press Play.
+Unzip either download and open the HTML file in a WebGL 2 browser.
 
-## Milestone 1. Catch the spill
+## Moonfall
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/art/moonfall-still.webp">
+  <img src="docs/art/moonfall.webp" alt="A cratered moon falls into the ocean. A ring of water spreads out and a jet shoots up from the center." width="100%">
+</picture>
+
+*Half-speed capture of the running simulation.*
+
+Move **Offset** to 6 and press **Drop moon**. The wave reaches one wall first. Pause as the cavity closes, drag to orbit the jet, then select **Open Rattle** to check how much water is still in the tank.
+
+On an Apple M5 Pro, the 512² grid ran at **60 FPS and 119.4 physics ticks per second**. At 1,048,576 cells it slowed to **27.9 ticks per second**. The moon drives a pressure wave in a closed tank. The model leaves out rock fracture and vaporization.
+
+[How the waves work](docs/ocean.md) · [Scale results](docs/ocean.md#solver-budget) · [Volume proof](proofs/Ocean.antt)
+
+## Pick a starter PR
+
+Each draft has working code, a test and a piece you can finish. Comment on the draft to say what you’re taking, then [branch from its starting point](CONTRIBUTING.md). For a first contribution, **#7 only needs Node**.
+
+| Pick a task | Start here |
+| --- | --- |
+| Turn two benchmark runs into a Markdown table | [#7 · JavaScript](https://github.com/ethaenall/gossamer/pull/7) |
+| Add keyboard zoom and a Home key to Moonfall | [#9 · Accessibility](https://github.com/ethaenall/gossamer/pull/9) |
+| Plot a cross-section through the impact crater | [#4 · Ocean visualization](https://github.com/ethaenall/gossamer/pull/4) |
+| Show the last two seconds of water contacts | [#5 · Collision history](https://github.com/ethaenall/gossamer/pull/5) |
+| Speed up the 768² grid while preserving the replay | [#6 · Solver performance](https://github.com/ethaenall/gossamer/pull/6) |
+| Prove that different cells get different addresses | [#8 · AnTT](https://github.com/ethaenall/gossamer/pull/8) |
+
+[See which drafts are still open](https://github.com/ethaenall/gossamer/pulls?q=is%3Apr+is%3Aopen+label%3A%22help+wanted%22) · [Suggest a harder scene](https://github.com/ethaenall/gossamer/issues/new)
+
+## Catch the Spill
 
 1. Drag the brass nozzle over the hair.
 2. Lift the marked corner as the water starts to pool.
@@ -22,21 +52,6 @@ Unzip it and open `Gossamer.html` in a WebGL 2 browser. It runs offline. If you 
 *Captured from the simulation. The demo computes the motion as you play.*
 
 Grab anywhere on the cloth to make a fold. Drag the background to orbit, scroll to zoom, or click the frame rate to see live memory and timing. **Save stats** exports a snapshot to your device. **Space** pauses, **R** resets, and **H** hides the controls.
-
-## Moonfall
-
-**Drop a moon into the ocean.** Try it off center. Watch the cavity close, the jet rise and the first wave bounce off the near wall. Click **Open Rattle** to see whether any water went missing.
-
-[**Download Moonfall**](docs/Moonfall.zip?raw=true) · [How the waves work](docs/ocean.md) · [Scale results](docs/ocean.md#solver-budget)
-
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/art/moonfall-still.webp">
-  <img src="docs/art/moonfall.webp" alt="A cratered moon drops into the ocean. A circular wave spreads out and a jet rises from the cavity." width="100%">
-</picture>
-
-*Half-speed capture of the live wave tank. The moon drives a pressure wave. Rock fracture and vaporization are outside this model.*
-
-The 512² grid ran at 60 FPS and 119.4 physics ticks per second on an Apple M5 Pro. A million cells slowed it to 27.9 ticks per second. [Try the performance challenge](docs/ocean.md#help-reach-the-next-size).
 
 ## Vision
 
@@ -58,7 +73,7 @@ In two identical 5.6-second pours, **187 particles left the scene with the corne
 
 ## How fast is Catch the Spill?
 
-The checked build took **2.28 seconds** with dependencies installed. The whole demo fits in one **545 KiB** file. On an Apple M5 Pro, the first moving frame took **240 ms** from opening the file in Chrome. As the water hit the cloth and hair, the solver ran **120 physics updates per second** at **60 frames per second**.
+In three runs with the Open Rattle checks enabled, the median build took **2.28 seconds** with dependencies installed. The whole demo fits in one **545 KiB** file. On an Apple M5 Pro, the first moving frame took **240 ms** from opening the file in Chrome. As the water hit the cloth and hair, the solver ran **120 physics updates per second** at **60 frames per second**.
 
 [![Gossamer on an Apple M5 Pro. 120 physics updates per second at 60 fps. Median build time 2.28 seconds including the AnTT check with dependencies installed, 240 ms to first motion, 3.38 MiB of WebAssembly memory.](docs/art/performance.png)](docs/solver.md#measurements)
 
@@ -77,6 +92,6 @@ npm run setup:proof
 npm run dev
 ```
 
-The dev server opens Catch the Spill at `/` and Moonfall at `/moonfall.html`. Use `npm run build` for the standalone cloth demo or `npm run build:moon` for the ocean. Run `npm run profile` to measure your machine and `npm run card` to save a shareable image. Use `npm test` to repeat the pours or [check the contact proof and native replay](docs/solver.md#verification).
+The dev server opens Catch the Spill at `/` and Moonfall at `/moonfall.html`. Use `npm run build` for the standalone cloth demo or `npm run build:moon` for the ocean. Run `npm run profile` to measure your machine and `npm run card` to save a shareable image. Run `npm run check` to check the proofs, run both test suites and build both demos. You can also [check the contact proof and native replay](docs/solver.md#verification).
 
-[Apache 2.0](LICENSE) · [Suggest a harder scene](https://github.com/ethaenall/gossamer/issues/new)
+[Apache 2.0](LICENSE) · [Contributing](CONTRIBUTING.md)
