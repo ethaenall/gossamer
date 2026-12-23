@@ -26,9 +26,9 @@ Run `npm run profile` to repeat the benchmark. It builds the standalone demo thr
 | Measurement | Result |
 | --- | ---: |
 | Solver’s WebAssembly buffer | 3.38 MiB |
-| Chrome with a blank tab, median | 626.67 MiB |
-| Chrome running Gossamer, highest sample | 734.84 MiB |
-| Build tools, highest sample | 365.48 MiB |
+| Chrome with a blank tab, median | 628.31 MiB |
+| Chrome running Gossamer, highest sample | 742.84 MiB |
+| Build tools, highest sample | 344.88 MiB |
 
 The solver buffer is the size of WebAssembly’s linear memory. The browser totals include Chrome’s renderer, GPU process and other helpers. These figures overlap. Do not add them together.
 
@@ -38,11 +38,11 @@ The monitor samples resident memory for each process in the dedicated Chrome or 
 
 | Trial | Build | First moving frame | Peak Chrome RSS | Physics updates/s |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 1.74 s | 417 ms | 734.84 MiB | 120 |
-| 2 | 1.96 s | 457 ms | 734.23 MiB | 120 |
-| 3 | 2.27 s | 443 ms | 734.50 MiB | 120 |
+| 1 | 2.08 s | 244 ms | 742.84 MiB | 120 |
+| 2 | 2.28 s | 231 ms | 740.83 MiB | 120 |
+| 3 | 2.66 s | 240 ms | 736.30 MiB | 120 |
 
-The build clock starts when Node launches the production build and ends when the standalone HTML is ready. Each run recompiles the solver and bundles the web app. Installed dependencies and warm OS caches are allowed. Toolchain installation, dependency downloads, proof checking and ZIP compression are separate. `npm run build` also prints each stage and writes `.build/build.json`.
+The build clock starts when Node launches the production build and ends when the standalone HTML is ready. Each run checks AnTT from source, generates the rules, recompiles the solver and bundles the web app. Installed dependencies and warm OS caches are allowed. Toolchain installation, dependency downloads, the independent native contract check and ZIP compression are separate. `npm run build` also prints each stage and writes `.build/build.json`.
 
 First motion runs from local file navigation to submission of the first draw with new simulation steps after initialization. It excludes launching Chrome, downloading the ZIP and display latency. The live panel's **First scene** shows the earlier initial draw. **Save stats** downloads the current timing window, both startup markers, inputs and scene counts as JSON. With reduced motion enabled, first motion waits for Play.
 
@@ -52,12 +52,12 @@ In the [profile](../tools/profile.mjs), each 1280 × 800 run pours for eight sim
 
 | Layout | Render buffer | Frames/s | Median frame | p95 frame | Mean physics/frame |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Desktop | 1280 × 800 | 30.0 | 33.3 ms | 33.4 ms | 9.72 ms |
-| Emulated touch, 390 × 844 | 702 × 1519 | 30.0 | 33.3 ms | 33.4 ms | 9.88 ms |
+| Desktop | 1280 × 800 | 60.0 | 16.7 ms | 16.8 ms | 2.79 ms |
+| Emulated touch, 390 × 844 | 702 × 1519 | 60.0 | 16.7 ms | 16.7 ms | 2.75 ms |
 
-Each row covers the last 91 frame intervals of the control test. The solver ran about four physics steps per displayed frame. The touch run used the same Mac GPU. Physical phone performance is unmeasured.
+Each row covers the last 181 frame intervals of the control test. The solver ran about two physics steps per displayed frame. The touch run used the same Mac GPU. Physical phone performance is unmeasured.
 
-For a separate CPU measurement, `npm run bench` timed two simulation steps plus the position copy, excluding rendering. In Node v22.23.1 on the same Mac, 600 samples after 300 warm-up steps took **3.51 ms median and 4.87 ms p95**.
+For a separate CPU measurement, `npm run bench` timed two simulation steps plus the position copy, excluding rendering. In Node v22.23.1 on the same Mac, 600 samples after 300 warm-up steps took **3.47 ms median and 7.89 ms p95**.
 
 ### Controlled pours
 

@@ -43,11 +43,11 @@ In two identical 5.6-second pours, **187 particles left the scene with the corne
 
 ## How fast is it?
 
-The whole demo fits in one **539 KiB** file. On an Apple M5 Pro, the first moving frame took **443 ms** from opening the file in Chrome. As the water hit the cloth and hair, the solver ran **120 physics updates per second** at **30 frames per second**.
+The checked build took **2.28 seconds** with dependencies installed. The whole demo fits in one **545 KiB** file. On an Apple M5 Pro, the first moving frame took **240 ms** from opening the file in Chrome. As the water hit the cloth and hair, the solver ran **120 physics updates per second** at **60 frames per second**.
 
-[![Gossamer on an Apple M5 Pro. 120 physics updates per second at 30 fps. Median build time 1.96 seconds with dependencies installed, 443 ms to first motion, 3.38 MiB of WebAssembly memory.](docs/art/performance.png)](docs/solver.md#measurements)
+[![Gossamer on an Apple M5 Pro. 120 physics updates per second at 60 fps. Median build time 2.28 seconds including the AnTT check with dependencies installed, 240 ms to first motion, 3.38 MiB of WebAssembly memory.](docs/art/performance.png)](docs/solver.md#measurements)
 
-The 3.38 MiB figure covers the solver’s WebAssembly buffer. The highest RAM reading for Chrome was **735 MiB** across its processes, including the browser itself. A blank tab in a fresh session measured **627 MiB**. Build tools peaked at **365 MiB**.
+The 3.38 MiB figure covers the solver’s WebAssembly buffer. The highest RAM reading for Chrome was **743 MiB** across its processes, including the browser itself. A blank tab in a fresh session measured **628 MiB**. Build tools peaked at **345 MiB**.
 
 [See the measurements](docs/solver.md#measurements) · [Download the image](https://github.com/ethaenall/gossamer/raw/refs/heads/main/docs/art/performance.png) · [Raw results](docs/profile.json)
 
