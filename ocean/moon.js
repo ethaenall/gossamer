@@ -158,6 +158,19 @@ async function start() {
       toggle();
     }
   };
+  // Keep arrow handling on the canvas so the sliders retain native key control.
+  const orbitKeys = new Map([
+    ['ArrowLeft', [-16, 0]],
+    ['ArrowRight', [16, 0]],
+    ['ArrowUp', [0, 16]],
+    ['ArrowDown', [0, -16]],
+  ]);
+  canvas.onkeydown = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || !orbitKeys.has(e.key)) return;
+    e.preventDefault();
+    scene.rotate(...orbitKeys.get(e.key));
+    dirty = true;
+  };
   let from;
   canvas.onpointerdown = (e) => {
     if (!$('panel').hidden) $('check').click();

@@ -37,6 +37,20 @@ try {
     await page.goto(pathToFileURL(file).href + '?inspect');
     await page.waitForFunction(() => window.lab !== undefined);
     await shot('ready');
+    if (!phone) {
+      const canvas = page.locator('#sea');
+      await page.keyboard.press('Tab');
+      assert.ok(await canvas.evaluate((c) => c === document.activeElement));
+      const before = await canvas.screenshot();
+      await page.keyboard.press('ArrowRight');
+      const after = await canvas.screenshot();
+      assert.ok(!before.equals(after), 'ArrowRight should orbit the paused view');
+      await page.keyboard.press('ArrowLeft');
+      assert.ok(before.equals(await canvas.screenshot()), 'Left should undo the orbit');
+      assert.equal(await page.evaluate(() => lab.sea.tick), 0);
+      await page.keyboard.press('Tab');
+      assert.ok(await page.locator('#check').evaluate((el) => el === document.activeElement));
+    }
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     for (const size of phone ? [256] : [256, 512, 1024]) {
       await page.selectOption('#grid', String(size));
