@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 include!("../.build/verification/rules.rt");
 include!("sea.rt");
+include!("spray.rt");
 thread_local! { static SEA: RefCell<Option<Sea>> = const { RefCell::new(None) }; }
 
 // Reject invalid setups before allocating. No caller-provided memory addresses.
@@ -17,6 +18,7 @@ pub fn init(n: usize, radius: f32, x: f32, gravity: f32) -> bool {
     }
     SEA.with(|s| {
         let mut state = s.borrow_mut();
+        SPRAY.with(|s| s.borrow_mut().reset(0));
         state.take();
         *state = Some(Sea::new(n, radius, x, gravity));
     });

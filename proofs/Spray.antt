@@ -1,0 +1,26 @@
+-- Signed changes in 1/65536 column-height units. Only a positive
+-- crest can donate. A returning packet can land in a trough.
+use native.Int as I
+from native.Int use ℤ, 𝟘, ◌+◌, ◌≤◌
+from std.Path use ◌≡◌
+from gossamer.Contact use push, pull, eval
+
+abbrev pub debit : ℤ → ℤ
+debit q = eval q 𝟘 𝟘 pull
+
+abbrev pub credit : ℤ → ℤ
+credit q = eval q 𝟘 𝟘 push
+
+pub launch : (h a q : ℤ) → 𝟘 ≤ a → 𝟘 ≤ q → q ≤ h →
+    (𝟘 ≤ h + debit q) × (𝟘 ≤ a + credit q)
+    × ((h + debit q) + (a + credit q) ≡ h + a)
+launch h a q ha hq avail = omega (I.linear, ha, hq, avail)
+
+pub land : (h a q : ℤ) → 𝟘 ≤ q → q ≤ a →
+    (𝟘 ≤ a + debit q) × ((h + credit q) + (a + debit q) ≡ h + a)
+land h a q hq avail = omega (I.linear, hq, avail)
+
+-- The second request sees the first debit, even within one tick.
+pub compete : (h p q : ℤ) → 𝟘 ≤ p → 𝟘 ≤ q → p ≤ h → q ≤ h + debit p →
+    (p + q ≤ h) × (𝟘 ≤ (h + debit p) + debit q)
+compete h p q hp hq first second = omega (I.linear, hp, hq, first, second)

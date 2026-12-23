@@ -1,0 +1,100 @@
+// Experimental packet storage. One unit is 1/65536 of one column's
+// height, with all columns sharing the same area for the whole run.
+const MAX_PACKETS: usize = 8000;
+
+#[derive(Clone, Copy, Default)]
+struct Packet {
+    ticket: u64,
+    amount: i32,
+}
+
+#[derive(Default)]
+struct Spray {
+    slots: Vec<Packet>,
+    free: Vec<usize>,
+    serial: u64,
+}
+
+impl Spray {
+    fn reset(&mut self, capacity: usize) {
+        self.slots.clear();
+        self.slots.resize(capacity, Packet::default());
+        self.free.clear();
+        self.free.extend((0..capacity).rev());
+        // Keep serial across resets so old tickets can never redeem new drops.
+    }
+
+    fn launch(&mut self, h: &mut i32, amount: i32) -> Option<u64> {
+        // Re-read the current height for each withdrawal, even on the same tick.
+        if amount <= 0 || amount > *h {
+            return None;
+        }
+        let &slot = self.free.last()?;
+        let serial = self.serial.checked_add(1)?;
+        let ticket = serial
+            .checked_mul(MAX_PACKETS as u64)?
+            .checked_add(slot as u64)?;
+        let debit = i32::try_from(pull(amount as i64, 0)).ok()?;
+        let credit = i32::try_from(push(amount as i64, 0)).ok()?;
+        *h += debit;
+        self.free.pop();
+        self.serial = serial;
+        self.slots[slot] = Packet {
+            ticket,
+            amount: credit,
+        };
+        Some(ticket)
+    }
+
+    fn land(&mut self, h: &mut i32, ticket: u64) -> Option<()> {
+        let slot = (ticket % MAX_PACKETS as u64) as usize;
+        let packet = self.slots.get_mut(slot)?;
+        if ticket == 0 || packet.ticket != ticket {
+            return None;
+        }
+        let credit = i32::try_from(push(packet.amount as i64, 0)).ok()?;
+        // Leave the packet airborne if this destination cannot hold it.
+        *h = h.checked_add(credit)?;
+        *packet = Packet::default();
+        self.free.push(slot);
+        Some(())
+    }
+}
+
+thread_local! { static SPRAY: RefCell<Spray> = RefCell::new(Spray::default()); }
+
+// Allocate once, before the host takes a view of the Wasm height buffer.
+#[no_mangle]
+pub fn init_spray(n: usize, radius: f32, x: f32, gravity: f32, capacity: usize) -> bool {
+    if !(1..=MAX_PACKETS).contains(&capacity) || !init(n, radius, x, gravity) {
+        return false;
+    }
+    SPRAY.with(|s| s.borrow_mut().reset(capacity));
+    true
+}
+
+#[no_mangle]
+pub fn launch(cell: usize, amount: i32) -> u64 {
+    SEA.with(|s| {
+        let mut state = s.borrow_mut();
+        let h = state.as_mut()?.h.get_mut(cell)?;
+        SPRAY.with(|p| p.borrow_mut().launch(h, amount))
+    })
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub fn land(cell: usize, ticket: u64) -> bool {
+    SEA.with(|s| {
+        let mut state = s.borrow_mut();
+        let h = state.as_mut()?.h.get_mut(cell)?;
+        SPRAY.with(|p| p.borrow_mut().land(h, ticket))
+    })
+    .is_some()
+}
+
+// Measure the packets themselves. No cached counter can mask an overwritten slot.
+#[no_mangle]
+pub fn airborne() -> i64 {
+    SPRAY.with(|s| s.borrow().slots.iter().map(|p| p.amount as i64).sum())
+}
