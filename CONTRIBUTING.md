@@ -21,6 +21,14 @@
 
 Every starter PR lists its own branch and commands. For an independent change or a draft that has already merged, branch from the latest `main` and target `main`. If a draft closed without merging, check the discussion before continuing.
 
+## AI use
+
+AI-assisted contributions are welcome. In your PR description, give the **model and version**, the **reasoning effort** you selected and what the model helped with. One line per model is enough.
+
+> GPT-5.4 · High · Helped write a test for two drops leaving the same wave crest.
+
+Use `Auto` if your tool chose a model or setting automatically. Write `not shown` for anything it hides. If you didn't use AI, write `None`. Keep prompts and chat logs private.
+
 ## Run the simulations
 
 Follow [Build from source](README.md#build-from-source). The first setup downloads a pinned Open Rattle checkout and builds AnTT locally. On later runs, `npm run dev` rebuilds both WebAssembly modules. Open the address printed by Vite for Catch the Spill, or add `/moonfall.html` for Moonfall.

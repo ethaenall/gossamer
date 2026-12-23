@@ -27,6 +27,8 @@ On an Apple M5 Pro, the 512² grid ran at **60 FPS and 119.4 physics ticks per s
 
 Comment on a draft to say what you’re taking, then [branch from its starting point](CONTRIBUTING.md). For a first contribution, [#7 only needs Node](https://github.com/ethaenall/gossamer/pull/7).
 
+If you use AI, [include the model and reasoning effort in your PR](CONTRIBUTING.md#ai-use).
+
 ### Hard problems
 
 Each of these experiments has a separate check that fails on the draft branch. Reproduce it, fix the solver and add a case of your own. The demos above still run the code on `main`.
