@@ -25,7 +25,20 @@ On an Apple M5 Pro, the 512² grid ran at **60 FPS and 119.4 physics ticks per s
 
 ## Pick a starter PR
 
-Each draft has working code, a test and a piece you can finish. Comment on the draft to say what you’re taking, then [branch from its starting point](CONTRIBUTING.md). For a first contribution, **#7 only needs Node**.
+Comment on a draft to say what you’re taking, then [branch from its starting point](CONTRIBUTING.md). For a first contribution, [#7 only needs Node](https://github.com/ethaenall/gossamer/pull/7).
+
+### Hard problems
+
+Each of these experiments has a separate check that fails on the draft branch. Reproduce it, fix the solver and add a case of your own. The demos above still run the code on `main`.
+
+| Experiment | What goes wrong |
+| --- | --- |
+| [#10 · Impact energy](https://github.com/ethaenall/gossamer/pull/10) | A sphere dropped from 11 rebounds to 16.86. Find where the extra energy comes from. |
+| [#11 · Moving cloth](https://github.com/ethaenall/gossamer/pull/11) | A drop passes through a rising triangle between ticks. All three vertices miss it. |
+| [#12 · Spray](https://github.com/ethaenall/gossamer/pull/12) | Water leaves a crest and stays airborne. Land it on a moving wave and prove the split in AnTT. |
+| [#14 · Adaptive grid](https://github.com/ethaenall/gossamer/pull/14) | The cheaper solver gets the arrival time right on a million-cell replay but misses the crater shape. |
+
+### More ways to contribute
 
 | Pick a task | Start here |
 | --- | --- |
