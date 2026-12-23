@@ -1,0 +1,122 @@
+// Linear, depth-averaged wave tank. The spherical intruder drives a moving
+// pressure footprint. Coordinates and time are in scene units and seconds.
+const Q: f32 = 65536.0;
+const SIDE: f32 = 48.0;
+const SPEED: f32 = 10.0;
+const HZ: f32 = 120.0;
+struct Sea {
+    n: usize,
+    substeps: usize,
+    h: Vec<i32>,
+    east: Vec<i32>,
+    south: Vec<i32>,
+    head: Vec<i32>,
+    x: f32,
+    radius: f32,
+    gravity: f32,
+    tick: u32,
+    y: f32,
+}
+
+impl Sea {
+    fn new(n: usize, radius: f32, x: f32, gravity: f32) -> Self {
+        Self {
+            n,
+            // c dt / dx <= 4/9 even at the largest offered resolution.
+            substeps: (n + 255) / 256,
+            h: vec![0; n * n],
+            east: vec![0; n * n],
+            south: vec![0; n * n],
+            head: vec![0; n * n],
+            x,
+            radius,
+            gravity,
+            tick: 0,
+            y: 11.0,
+        }
+    }
+
+    fn pressure(&mut self, dx: f32) {
+        self.head.copy_from_slice(&self.h);
+        let cap = self.radius * self.radius - self.y * self.y;
+        if cap <= 0.0 {
+            return;
+        }
+        let n = self.n;
+        let base = (0.5 - n as f32 * 0.5) * dx;
+        let extent = cap.sqrt();
+        let ix = |v: f32| (((v - base) / dx) as usize).min(n - 1);
+        for j in ix(-extent)..=ix(extent) {
+            let z = base + j as f32 * dx;
+            for i in ix(self.x - extent)..=ix(self.x + extent) {
+                let x = base + i as f32 * dx - self.x;
+                // A smooth, compact cap avoids a singular gradient at the rim.
+                let t = (cap - x * x - z * z).max(0.0) / (self.radius * self.radius);
+                self.head[j * n + i] += (Q * 2.2 * self.radius * t * t) as i32;
+            }
+        }
+    }
+
+    fn advance(&mut self) {
+        let n = self.n;
+        let dx = SIDE / n as f32;
+        let dt = 1.0 / (HZ * self.substeps as f32);
+        let c = SPEED * dt / dx;
+        let gain = c * c;
+        let keep = 1.0 - 0.48 * dt;
+        for _ in 0..self.substeps {
+            self.tick += 1;
+            let t = self.tick as f32 * dt;
+            self.y = 11.0 - 0.5 * self.gravity * t * t;
+            self.pressure(dx);
+            // Every interior face occurs once. The four walls have zero flux.
+            for j in 0..n {
+                let start = j * n;
+                for i in start..start + n - 1 {
+                    transfer(
+                        &self.head,
+                        &mut self.h,
+                        &mut self.east,
+                        i,
+                        i + 1,
+                        gain,
+                        keep,
+                    );
+                }
+                if j + 1 < n {
+                    for i in start..start + n {
+                        transfer(
+                            &self.head,
+                            &mut self.h,
+                            &mut self.south,
+                            i,
+                            i + n,
+                            gain,
+                            keep,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Use the same AnTT-generated signed pair as the cloth solver. Read the
+// frozen heads, then apply both sides of the transfer to the live heights.
+#[inline(always)]
+fn transfer(
+    head: &[i32],
+    h: &mut [i32],
+    flux: &mut [i32],
+    i: usize,
+    j: usize,
+    gain: f32,
+    keep: f32,
+) {
+    let slope = ((head[i] - head[j]) as f32 * gain) as i64;
+    let inertia = (flux[i] as f32 * keep) as i64;
+    let flow = i32::try_from(push(slope, inertia)).unwrap();
+    flux[i] = flow;
+    h[i] += i32::try_from(pull(slope, inertia)).unwrap();
+    h[j] += flow;
+}

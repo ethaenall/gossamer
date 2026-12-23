@@ -65,3 +65,5 @@ npm run dev
 `npm run build` creates the standalone HTML file. Run `npm run profile` to measure your machine and `npm run card` to save a shareable image. Use `npm test` to repeat the pours or [check the contact proof and native replay](docs/solver.md#verification).
 
 [Apache 2.0](LICENSE) · [Suggest a harder scene](https://github.com/ethaenall/gossamer/issues/new)
+
+[Moonfall ocean benchmark](docs/ocean.md) · [Run the scale test](tools/scale.mjs)

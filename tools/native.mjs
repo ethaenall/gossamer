@@ -1,10 +1,14 @@
+import { compileNative } from './compile-native.mjs';
 // Compare the full shared solver in native Rattle and rustc. Rattle's
 // --unproved mode is for execution. npm run proof checks the contact law.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-assert.ok(process.env.RATTLE_SOURCE, 'Set RATTLE_SOURCE to the native Rattle tree. See docs/solver.md.');
+assert.ok(
+  process.env.RATTLE_SOURCE,
+  'Set RATTLE_SOURCE to the native Rattle tree. See docs/solver.md.',
+);
 const root = resolve(process.env.RATTLE_SOURCE);
 const work = resolve('.build/native');
 mkdirSync(work, { recursive: true });
@@ -13,50 +17,13 @@ code = readFileSync('.build/verification/rules.rt', 'utf8') + '\n' + code;
 code += '\n' + readFileSync('solver/replay.rs', 'utf8');
 writeFileSync(work + '/spill.rt', '#![dialect(Rust)]\n' + code);
 writeFileSync(work + '/spill.rs', code);
-const libs = [
-  'core',
-  'os,core',
-  'global,core',
-  'access,core,os',
-  'alloc,core,global',
-  'heap,core,os,access,alloc',
-  'std,core,os,access,heap,global,alloc',
-];
-const deps = libs.map((spec) => {
-  const name = spec.split(',')[0];
-  return name + '=library/' + name + '/src/lib.rt' + spec.slice(name.length);
-});
-execFileSync(
-  root + '/build/rattle',
-  [
-    'build',
-    '--unproved',
-    '--target',
-    'arm64-macos',
-    '-O3',
-    '--whole-program',
-    '--no-fallback',
-    '--threads',
-    '2',
-    '--crate-name',
-    'spill',
-    '--output',
-    work + '/rattle',
-    '--library-crates',
-    libs.map((v) => v.split(',')[0]).join(','),
-    ...deps,
-    'spill=' + work + '/spill.rt,core,os,std',
-  ],
-  {
-    cwd: root + '/rattle',
-    stdio: 'inherit',
-    env: { ...process.env, ANTT_CACHE_DIR: resolve('.build/native-cache') },
-  },
-);
+compileNative(root, 'spill', work + '/spill.rt', work + '/rattle');
 execFileSync('rustc', ['--edition=2021', '-O', work + '/spill.rs', '-o', work + '/rust'], {
   stdio: 'inherit',
 });
-const results = ['rattle', 'rust'].map((name) => execFileSync(work + '/' + name, { encoding: 'utf8' }));
+const results = ['rattle', 'rust'].map((name) =>
+  execFileSync(work + '/' + name, { encoding: 'utf8' }),
+);
 assert.equal(results[0], results[1]);
 console.log('Native Rattle and Rust replay agree. ' + results[0].trim());
 // Compare every packed position and wetness/speed lane in the browser path.
