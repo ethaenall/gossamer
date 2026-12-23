@@ -21,7 +21,7 @@ Unzip it and open `Gossamer.html` in a WebGL 2 browser. It runs offline. If you 
 
 *Captured from the simulation. The demo computes the motion as you play.*
 
-Grab anywhere on the cloth to make a fold. Drag the background to orbit, scroll to zoom, or click the frame rate to see what the solver is doing. **Space** pauses, **R** resets, and **H** hides the controls.
+Grab anywhere on the cloth to make a fold. Drag the background to orbit, scroll to zoom, or click the frame rate to see live memory and timing. **Save stats** exports a snapshot to your device. **Space** pauses, **R** resets, and **H** hides the controls.
 
 ## Vision
 
@@ -41,7 +41,15 @@ Gossamer solves those contacts in the same time step. The first rule I checked w
 
 In two identical 5.6-second pours, **187 particles left the scene with the corner down. When I lifted it after 1.6 seconds, none did.** Neither run reached the recycling limit.
 
-The browser ran at 30 fps on an Apple M5 Pro with 1,200 water particles, 1,073 cloth vertices, and 12 simulated hair guides. [Frame times, test conditions, and limits](docs/solver.md#measurements)
+## How fast is it?
+
+The whole demo fits in one **539 KiB** file. On an Apple M5 Pro, the first moving frame took **443 ms** from opening the file in Chrome. As the water hit the cloth and hair, the solver ran **120 physics updates per second** at **30 frames per second**.
+
+[![Gossamer on an Apple M5 Pro. 120 physics updates per second at 30 fps. Median build time 1.96 seconds with dependencies installed, 443 ms to first motion, 3.38 MiB of WebAssembly memory.](docs/art/performance.png)](docs/solver.md#measurements)
+
+The 3.38 MiB figure covers the solver’s WebAssembly buffer. The highest RAM reading for Chrome was **735 MiB** across its processes, including the browser itself. A blank tab in a fresh session measured **627 MiB**. Build tools peaked at **365 MiB**.
+
+[See the measurements](docs/solver.md#measurements) · [Download the image](https://github.com/ethaenall/gossamer/raw/refs/heads/main/docs/art/performance.png) · [Raw results](docs/profile.json)
 
 ## Build from source
 
@@ -53,6 +61,6 @@ npm ci
 npm run dev
 ```
 
-`npm run build` creates the standalone HTML file. Run `npm test` to repeat the pours or [check the contact proof and native replay](docs/solver.md#verification).
+`npm run build` creates the standalone HTML file. Run `npm run profile` to measure your machine and `npm run card` to save a shareable image. Use `npm test` to repeat the pours or [check the contact proof and native replay](docs/solver.md#verification).
 
 [Apache 2.0](LICENSE) · [Suggest a harder scene](https://github.com/ethaenall/gossamer/issues/new)

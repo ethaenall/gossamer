@@ -1,0 +1,207 @@
+{
+  "stamp": "2026-12-23T01:51:44.595Z",
+  "machine": {
+    "cpu": "Apple M5 Pro",
+    "os": "darwin",
+    "arch": "arm64",
+    "node": "v22.23.1",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)"
+  },
+  "summary": {
+    "buildMs": 1957.067916,
+    "buildPeakBytes": 383238144,
+    "htmlBytes": 552134,
+    "wasmBytes": 29307,
+    "firstMotionMs": 442.9000000022352,
+    "solverBytes": 3538944,
+    "blankBytes": 657113088,
+    "browserPeakBytes": 770539520,
+    "fps": 30.001318739285246,
+    "updates": 120.00527495714098,
+    "p95Ms": 33.400000000000546
+  },
+  "builds": [
+    {
+      "kernelMs": 596.645917,
+      "webMs": 1072.8437079999999,
+      "packMs": 8.909375000000182,
+      "totalMs": 1678.3990000000001,
+      "htmlBytes": 552134,
+      "wasmBytes": 29307,
+      "wallMs": 1739.746584,
+      "peakRssBytes": 376979456,
+      "samples": 24,
+      "pollDelayMs": 20,
+      "sha256": "fcc8cb4fd02fdf1af04a6fae71e18ab7a73bb842a9c5497f7f845087460a8324"
+    },
+    {
+      "kernelMs": 414.76325,
+      "webMs": 1476.051,
+      "packMs": 8.484042000000045,
+      "totalMs": 1899.298292,
+      "htmlBytes": 552134,
+      "wasmBytes": 29307,
+      "wallMs": 1957.067916,
+      "peakRssBytes": 383238144,
+      "samples": 22,
+      "pollDelayMs": 20,
+      "sha256": "fcc8cb4fd02fdf1af04a6fae71e18ab7a73bb842a9c5497f7f845087460a8324"
+    },
+    {
+      "kernelMs": 557.4275,
+      "webMs": 1635.8263329999997,
+      "packMs": 13.417917000000216,
+      "totalMs": 2206.67175,
+      "htmlBytes": 552134,
+      "wasmBytes": 29307,
+      "wallMs": 2270.4452499999998,
+      "peakRssBytes": 360185856,
+      "samples": 23,
+      "pollDelayMs": 20,
+      "sha256": "fcc8cb4fd02fdf1af04a6fae71e18ab7a73bb842a9c5497f7f845087460a8324"
+    }
+  ],
+  "runs": [
+    {
+      "browser": "159.0.8154.113",
+      "application": "Gossamer · Catch the spill",
+      "capturedAt": "2026-12-23T01:52:01.489Z",
+      "paused": false,
+      "timing": {
+        "frames": 91,
+        "elapsedMs": 3033.2,
+        "fps": 30.001318739285246,
+        "medianMs": 33.30000000000018,
+        "p95Ms": 33.400000000000546,
+        "physicsMs": 10.253846154026277,
+        "updatesPerSecond": 120.00527495714098,
+        "speed": 1.0000439579761748
+      },
+      "startup": {
+        "firstSceneMs": 387.5999999977648,
+        "firstMotionMs": 417.30000000074506
+      },
+      "webAssemblyBytes": 3538944,
+      "memoryScope": "Solver linear memory only. Excludes browser and graphics.",
+      "resolution": [
+        1280,
+        800
+      ],
+      "scene": {
+        "water": 1200,
+        "cloth": 1073,
+        "strands": 12,
+        "pointsPerStrand": 41,
+        "spilled": 38,
+        "recycled": 568
+      },
+      "input": {
+        "flow": 210,
+        "lift": 1,
+        "comb": 0,
+        "tension": 0.5,
+        "x": 0.06,
+        "z": -0.04
+      },
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+      "blankRssBytes": 657113088,
+      "peakRssBytes": 770539520,
+      "samples": 50,
+      "pollDelayMs": 100
+    },
+    {
+      "browser": "159.0.8154.113",
+      "application": "Gossamer · Catch the spill",
+      "capturedAt": "2026-12-23T01:52:12.591Z",
+      "paused": false,
+      "timing": {
+        "frames": 91,
+        "elapsedMs": 3033.2000000000007,
+        "fps": 30.001318739285235,
+        "medianMs": 33.30000000000018,
+        "p95Ms": 33.400000000000546,
+        "physicsMs": 10.063736263703515,
+        "updatesPerSecond": 120.00527495714094,
+        "speed": 1.0000439579761744
+      },
+      "startup": {
+        "firstSceneMs": 421.70000000298023,
+        "firstMotionMs": 457
+      },
+      "webAssemblyBytes": 3538944,
+      "memoryScope": "Solver linear memory only. Excludes browser and graphics.",
+      "resolution": [
+        1280,
+        800
+      ],
+      "scene": {
+        "water": 1200,
+        "cloth": 1073,
+        "strands": 12,
+        "pointsPerStrand": 41,
+        "spilled": 38,
+        "recycled": 568
+      },
+      "input": {
+        "flow": 210,
+        "lift": 1,
+        "comb": 0,
+        "tension": 0.5,
+        "x": 0.06,
+        "z": -0.04
+      },
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+      "blankRssBytes": 657244160,
+      "peakRssBytes": 769900544,
+      "samples": 45,
+      "pollDelayMs": 100
+    },
+    {
+      "browser": "159.0.8154.113",
+      "application": "Gossamer · Catch the spill",
+      "capturedAt": "2026-12-23T01:52:24.528Z",
+      "paused": false,
+      "timing": {
+        "frames": 91,
+        "elapsedMs": 3033.2,
+        "fps": 30.001318739285246,
+        "medianMs": 33.30000000000018,
+        "p95Ms": 33.400000000000546,
+        "physicsMs": 9.724175824364135,
+        "updatesPerSecond": 120.00527495714098,
+        "speed": 1.0000439579761748
+      },
+      "startup": {
+        "firstSceneMs": 410.80000000074506,
+        "firstMotionMs": 442.9000000022352
+      },
+      "webAssemblyBytes": 3538944,
+      "memoryScope": "Solver linear memory only. Excludes browser and graphics.",
+      "resolution": [
+        1280,
+        800
+      ],
+      "scene": {
+        "water": 1200,
+        "cloth": 1073,
+        "strands": 12,
+        "pointsPerStrand": 41,
+        "spilled": 33,
+        "recycled": 587
+      },
+      "input": {
+        "flow": 210,
+        "lift": 1,
+        "comb": 0,
+        "tension": 0.5,
+        "x": 0.06,
+        "z": -0.04
+      },
+      "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+      "blankRssBytes": 649838592,
+      "peakRssBytes": 770179072,
+      "samples": 41,
+      "pollDelayMs": 100
+    }
+  ]
+}

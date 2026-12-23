@@ -389,3 +389,49 @@ input::-webkit-slider-thumb {
     padding: 0 6px;
   }
 }
+
+#stats {
+  max-height: calc(100dvh - 116px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+#stats p {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 14px 0;
+  color: #acc0c1;
+}
+#rate,
+#wasm {
+  color: var(--mint);
+}
+#stats summary {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+  font-size: 13px;
+}
+#stats details dl {
+  margin-top: 0;
+}
+#save {
+  width: 100%;
+  margin-top: 6px;
+  background: #a8e6e31a;
+  color: var(--mint);
+}
+@media (hover: hover) {
+  #save:hover {
+    background: #a8e6e32f;
+  }
+}
+@media (max-width: 760px) {
+  #stats {
+    max-height: calc(100dvh - 93px);
+  }
+}
+
+#stats:not([hidden]) ~ #handle span {
+  display: none;
+}

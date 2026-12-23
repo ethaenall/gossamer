@@ -17,14 +17,45 @@ This is a small position-based model. It can leak through overstretched cloth, a
 
 ## Measurements
 
-The [browser test](../tools/browser.mjs) ran the packaged HTML offline in headless Chrome 159.0.8154.113 on an Apple M5 Pro with the Metal renderer. It lifted the corner, moved the hair and let it fall back while the water kept pouring. The scene reached 1,200 water particles, 1,073 cloth vertices and 12 guides of 41 points each.
+Run `npm run profile` to repeat the benchmark. It builds the standalone demo three times, checks that the files are identical and opens it offline in three fresh Chrome processes. This command needs Google Chrome and macOS or Linux with `ps`. Each report stays in `.build/profiles/` with a timestamp. Run `npm run card` to turn the latest report into a shareable PNG.
+
+[Share the benchmark image](art/performance.png) · [Inspect all three runs and the build hash](profile.json)
+
+### How much memory does it use?
+
+| Measurement | Result |
+| --- | ---: |
+| Solver’s WebAssembly buffer | 3.38 MiB |
+| Chrome with a blank tab, median | 626.67 MiB |
+| Chrome running Gossamer, highest sample | 734.84 MiB |
+| Build tools, highest sample | 365.48 MiB |
+
+The solver buffer is the size of WebAssembly’s linear memory. The browser totals include Chrome’s renderer, GPU process and other helpers. These figures overlap. Do not add them together.
+
+The monitor samples resident memory for each process in the dedicated Chrome or build process tree. It waits 100 ms between Chrome polls and 20 ms between build polls. Brief peaks can fall between samples, and multiple processes can count the same shared page. Each blank-tab baseline uses the median of five readings before navigation.
+
+### How fast does it start?
+
+| Trial | Build | First moving frame | Peak Chrome RSS | Physics updates/s |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 1.74 s | 417 ms | 734.84 MiB | 120 |
+| 2 | 1.96 s | 457 ms | 734.23 MiB | 120 |
+| 3 | 2.27 s | 443 ms | 734.50 MiB | 120 |
+
+The build clock starts when Node launches the production build and ends when the standalone HTML is ready. Each run recompiles the solver and bundles the web app. Installed dependencies and warm OS caches are allowed. Toolchain installation, dependency downloads, proof checking and ZIP compression are separate. `npm run build` also prints each stage and writes `.build/build.json`.
+
+First motion runs from local file navigation to submission of the first draw with new simulation steps after initialization. It excludes launching Chrome, downloading the ZIP and display latency. The live panel's **First scene** shows the earlier initial draw. **Save stats** downloads the current timing window, both startup markers, inputs and scene counts as JSON. With reduced motion enabled, first motion waits for Play.
+
+### How well does it run?
+
+In the [profile](../tools/profile.mjs), each 1280 × 800 run pours for eight simulated seconds, lifts the corner, pulls the hair out of the water and releases it. The last three seconds supply the frame and update rates. The [separate control test](../tools/browser.mjs) exercises actual pointer, keyboard and touch controls and verifies the exported stats. Both used headless Chrome 159.0.8154.113 and Metal on an Apple M5 Pro with 1,200 water particles, 1,073 cloth vertices and 12 hair guides of 41 points each.
 
 | Layout | Render buffer | Frames/s | Median frame | p95 frame | Mean physics/frame |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Desktop | 1280 × 800 | 30.0 | 33.3 ms | 33.4 ms | 7.33 ms |
-| Emulated touch, 390 × 844 | 702 × 1519 | 30.0 | 33.3 ms | 33.4 ms | 6.25 ms |
+| Desktop | 1280 × 800 | 30.0 | 33.3 ms | 33.4 ms | 9.72 ms |
+| Emulated touch, 390 × 844 | 702 × 1519 | 30.0 | 33.3 ms | 33.4 ms | 9.88 ms |
 
-Each row covers the final 91 animation-frame intervals, about three seconds per layout. Chrome also scheduled callbacks at about 30 Hz while paused on this machine. The simulation advanced at 0.999× wall time or better after rounding. The touch run used the same Mac GPU. Physical phone performance is unmeasured.
+Each row covers the last 91 frame intervals of the control test. The solver ran about four physics steps per displayed frame. The touch run used the same Mac GPU. Physical phone performance is unmeasured.
 
 For a separate CPU measurement, `npm run bench` timed two simulation steps plus the position copy, excluding rendering. In Node v22.23.1 on the same Mac, 600 samples after 300 warm-up steps took **3.51 ms median and 4.87 ms p95**.
 

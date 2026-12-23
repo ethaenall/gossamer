@@ -1,7 +1,7 @@
 // Exercises the downloadable file offline, including actual touch input.
 import { chromium } from 'playwright';
 import { pathToFileURL } from 'node:url';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-gpu'] });
 const results = [];
@@ -97,17 +97,19 @@ try {
     await press('comb');
     await page.waitForTimeout(1200);
     const stats = await run(() => {
-      const data = lab.samples.map((s) => s.ms).sort((a, b) => a - b);
-      const sum = (k) => lab.samples.reduce((s, row) => s + row[k], 0);
+      const { timing, startup, webAssemblyBytes } = lab.snapshot();
       return {
         gpu: lab.scene.gpu,
         particles: lab.sim.count,
-        frames: data.length,
-        ms: sum('ms'),
-        fps: (data.length * 1000) / sum('ms'),
-        p50: data[Math.floor(0.5 * data.length)],
-        p95: data[Math.floor(0.95 * data.length)],
-        physics: sum('cost') / data.length,
+        frames: timing.frames,
+        ms: timing.elapsedMs,
+        fps: timing.fps,
+        p50: timing.medianMs,
+        p95: timing.p95Ms,
+        physics: timing.physicsMs,
+        updates: timing.updatesPerSecond,
+        ...startup,
+        webAssemblyBytes,
         ticks: lab.sim.w.stat(10),
         time: performance.now(),
         resolution: [view.width, view.height],
@@ -119,6 +121,23 @@ try {
     console.log(results.at(-1));
     await press('metrics');
     await capture('stats');
+    assert.ok(stats.firstSceneMs > 0 && stats.firstMotionMs >= stats.firstSceneMs);
+    assert.equal(
+      await page.locator('#wasm').innerText(),
+      (stats.webAssemblyBytes / 1048576).toFixed(2) + ' MiB',
+    );
+    const pending = page.waitForEvent('download', { timeout: 5000 });
+    await press('save');
+    const file = await pending;
+    const report = JSON.parse(readFileSync(await file.path(), 'utf8'));
+    assert.equal(report.webAssemblyBytes, stats.webAssemblyBytes);
+    assert.equal(report.startup.firstMotionMs, stats.firstMotionMs);
+    assert.ok(report.timing.updatesPerSecond > 0);
+    assert.ok(report.scene.water > 500);
+    await page.locator('#stats summary').click();
+    await capture('details');
+    assert.ok(await page.locator('#stats').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await press('metrics');
     assert.deepEqual(errors, []);
     assert.ok(stats.frames > 1 && stats.particles > 500);
     await page.close();

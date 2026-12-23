@@ -1,4 +1,5 @@
 import { load, step, defaults } from './sim.js';
+import { summarize, mib } from './metrics.js';
 import { createScene } from './scene.js';
 const $ = (id) => document.getElementById(id);
 const ui = document.querySelector('main');
@@ -18,6 +19,40 @@ async function main() {
   let motion = null;
   const graph = $('graph').getContext('2d');
   const samples = [];
+  const startup = { firstSceneMs: null, firstMotionMs: null };
+  function snapshot() {
+    return {
+      application: 'Gossamer · Catch the spill',
+      capturedAt: new Date().toISOString(),
+      paused,
+      timing: summarize(samples, step),
+      startup: { ...startup },
+      webAssemblyBytes: sim.w.memory.buffer.byteLength,
+      memoryScope: 'Solver linear memory only. Excludes browser and graphics.',
+      resolution: [$('view').width, $('view').height],
+      scene: {
+        water: sim.count,
+        cloth: sim.cloth,
+        strands: sim.strands,
+        pointsPerStrand: sim.points,
+        spilled: sim.w.stat(6),
+        recycled: sim.w.stat(12),
+      },
+      input: { ...input },
+    };
+  }
+  $('save').onclick = () => {
+    const report = snapshot();
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
+    );
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Gossamer-' + report.capturedAt.replaceAll(':', '-') + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+
   const start = () => {
     sim.reset();
     sim.settle();
@@ -82,6 +117,7 @@ async function main() {
   };
   $('metrics').onclick = () => {
     $('stats').hidden = !$('stats').hidden;
+    show();
     $('metrics').setAttribute('aria-expanded', String(!$('stats').hidden));
   };
   for (const name of ['tension', 'lift'])
@@ -111,7 +147,7 @@ async function main() {
       ui.hidden = false;
     }
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-    if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
+    if (e.code === 'Space' && !['BUTTON', 'SUMMARY'].includes(e.target.tagName)) {
       e.preventDefault();
       pause();
     }
@@ -197,15 +233,17 @@ async function main() {
   function show() {
     $('drops').textContent = sim.count.toLocaleString();
     $('lost').textContent = sim.w.stat(6) + ' / ' + sim.w.stat(12);
-    if (!samples.length) return;
-    const ms = samples.map((row) => row.ms).sort((a, b) => a - b);
-    const sum = (k) => samples.reduce((s, row) => s + row[k], 0);
-    const avg = sum('ms') / ms.length;
-    if (!paused) $('fps').textContent = Math.round(1000 / avg) + ' fps';
-    $('frames').textContent =
-      [0.5, 0.95].map((q) => ms[Math.floor(ms.length * q)].toFixed(1)).join(' / ') + ' ms';
-    $('physics').textContent = (sum('cost') / ms.length).toFixed(2) + ' ms';
-    $('speed').textContent = ((sum('steps') * step * 1000) / sum('ms')).toFixed(2) + '×';
+    $('wasm').textContent = mib(sim.w.memory.buffer.byteLength);
+    $('startup').textContent =
+      startup.firstSceneMs === null ? '—' : Math.round(startup.firstSceneMs) + ' ms';
+    const timing = summarize(samples, step);
+    if (!paused) $('fps').textContent = timing ? Math.round(timing.fps) + ' fps' : '— fps';
+    $('frames').textContent = timing
+      ? [timing.medianMs, timing.p95Ms].map((x) => x.toFixed(1)).join(' / ') + ' ms'
+      : '—';
+    $('physics').textContent = timing ? timing.physicsMs.toFixed(2) + ' ms' : '—';
+    $('rate').textContent = timing ? Math.round(timing.updatesPerSecond) + ' / sec' : '—';
+    $('speed').textContent = timing ? timing.speed.toFixed(2) + '×' : '—';
     graph.clearRect(0, 0, 114, 44);
     graph.strokeStyle = '#8fe9de';
     graph.lineWidth = 2;
@@ -233,7 +271,11 @@ async function main() {
         displayTime = now;
       }
     }
-    if (dirty) draw();
+    if (dirty) {
+      draw();
+      if (samples.length && startup.firstMotionMs === null && samples.at(-1).steps > 0)
+        startup.firstMotionMs = performance.now();
+    }
     requestAnimationFrame(frame);
   }
   start();
@@ -241,8 +283,9 @@ async function main() {
   $('verts').textContent = sim.cloth.toLocaleString();
   $('guides').textContent = sim.strands + ' × ' + sim.points + ' points';
   sync();
-  show();
   draw();
+  startup.firstSceneMs = performance.now();
+  show();
   ui.hidden = false;
   $('loading').hidden = true;
   // Deterministic capture and regression tools use the real kernel and renderer.
@@ -252,6 +295,7 @@ async function main() {
       scene,
       draw,
       samples,
+      snapshot,
       sync,
       pause,
       get paused() {

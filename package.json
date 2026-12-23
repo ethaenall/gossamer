@@ -6,13 +6,15 @@
   "scripts": {
     "kernel": "node tools/build.mjs",
     "dev": "npm run kernel && vite --host 127.0.0.1",
-    "build": "npm run kernel && vite build --base=./ && node tools/bundle.mjs",
+    "build": "node tools/release.mjs",
     "test": "npm run kernel && node --test tests/*.test.mjs",
     "proof": "node tools/proof.mjs",
     "bench": "npm run kernel && node tools/bench.mjs",
     "native": "npm run kernel && node tools/native.mjs",
     "browser": "npm run build && node tools/browser.mjs",
-    "setup:proof": "sh tools/setup-proof.sh"
+    "setup:proof": "sh tools/setup-proof.sh",
+    "profile": "node tools/profile.mjs",
+    "card": "node tools/card.mjs"
   },
   "dependencies": {
     "three": "0.180.0"

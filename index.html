@@ -23,7 +23,7 @@
             id="metrics"
             aria-controls="stats"
             aria-expanded="false"
-            title="Frame times and scene details"
+            title="Performance, memory and scene details"
           >
             <canvas width="114" height="44" id="graph"></canvas><span id="fps">— fps</span>
           </button>
@@ -36,24 +36,37 @@
         </div>
       </header>
       <aside id="stats" hidden>
-        <h2>Frame times</h2>
+        <h2>Live performance</h2>
         <dl>
-          <dt>Last 3 s · median / p95</dt>
-          <dd id="frames">—</dd>
-          <dt>Physics per frame</dt>
-          <dd id="physics">—</dd>
+          <dt>Physics updates</dt>
+          <dd id="rate">—</dd>
           <dt>Simulation speed</dt>
           <dd id="speed">—</dd>
+          <dt>First scene</dt>
+          <dd id="startup">—</dd>
+          <dt>Solver memory</dt>
+          <dd id="wasm">—</dd>
           <dt>Water particles</dt>
           <dd id="drops">—</dd>
           <dt>Spilled / recycled</dt>
           <dd id="lost">—</dd>
-          <dt>Cloth vertices</dt>
-          <dd id="verts">—</dd>
-          <dt>Hair guides</dt>
-          <dd id="guides">—</dd>
         </dl>
-        <div id="gpu"></div>
+        <p>Solver memory counts WebAssembly only. The browser and graphics use additional RAM.</p>
+        <details>
+          <summary>Timing &amp; scene details</summary>
+          <dl>
+            <dt>Frames · median / p95</dt>
+            <dd id="frames">—</dd>
+            <dt>Physics per frame</dt>
+            <dd id="physics">—</dd>
+            <dt>Cloth vertices</dt>
+            <dd id="verts">—</dd>
+            <dt>Hair guides</dt>
+            <dd id="guides">—</dd>
+          </dl>
+          <div id="gpu"></div>
+        </details>
+        <button id="save" type="button">Save stats</button>
       </aside>
       <button id="handle" class="handle" aria-label="Lift or lower the corner">
         <i></i><span>Lift corner</span>
