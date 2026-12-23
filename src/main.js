@@ -1,3 +1,4 @@
+import { inspector } from './contact.js';
 import { load, step, defaults } from './sim.js';
 import { summarize, mib } from './metrics.js';
 import { createScene } from './scene.js';
@@ -30,7 +31,10 @@ async function main() {
       webAssemblyBytes: sim.w.memory.buffer.byteLength,
       memoryScope: 'Solver linear memory only. Excludes browser and graphics.',
       resolution: [$('view').width, $('view').height],
+      contactY: sim.contact(),
       scene: {
+        emitted: sim.w.stat(5),
+        accounted: sim.w.stat(13) === sim.count,
         water: sim.count,
         cloth: sim.cloth,
         strands: sim.strands,
@@ -105,6 +109,7 @@ async function main() {
     sync();
     show();
   }
+  inspector(sim, scene, () => paused, pause);
   $('pause').onclick = pause;
   $('reset').onclick = reset;
   $('pour').onclick = () => {
@@ -142,6 +147,7 @@ async function main() {
     }
   };
   window.onkeydown = (e) => {
+    if ($('inspector').open) return;
     if (e.key === 'Escape') {
       if (!$('stats').hidden) $('metrics').click();
       ui.hidden = false;

@@ -10,11 +10,12 @@
     "test": "npm run kernel && node --test tests/*.test.mjs",
     "proof": "node tools/proof.mjs",
     "bench": "npm run kernel && node tools/bench.mjs",
-    "native": "npm run kernel && node tools/native.mjs",
+    "native": "npm run contracts && npm run kernel && node tools/native.mjs",
     "browser": "npm run build && node tools/browser.mjs",
     "setup:proof": "sh tools/setup-proof.sh",
     "profile": "node tools/profile.mjs",
-    "card": "node tools/card.mjs"
+    "card": "node tools/card.mjs",
+    "contracts": "node tools/contracts.mjs"
   },
   "dependencies": {
     "three": "0.180.0"

@@ -1,25 +1,98 @@
--- Substitutions are generated only from the two scalar Rattle functions.
+from Prim.Native.Nat use ℕ
 use native.Int as I
-from native.Int use ℤ, 𝟘, ◌+◌, ◌-◌, ◌≤◌
+from native.Int use ℤ, 𝟘, ◌+◌, ◌-◌, ◌≤◌, ◌*◌
 from std.Path use ◌≡◌
 
-abbrev pub push : ℤ → ℤ → ℤ
-push normal drag = PUSH_BODY
+pub data Expr : Type 0 where
+  x : Expr
+  y : Expr
+  z : Expr
+  num : ℕ → Expr
+  add : Expr → Expr → Expr
+  sub : Expr → Expr → Expr
+  mul : ℕ → Expr → Expr
 
-abbrev pub pull : ℤ → ℤ → ℤ
-pull normal drag = PULL_BODY
+abbrev pub eval : ℤ → ℤ → ℤ → Expr → ℤ
+eval a b c x = a
+eval a b c y = b
+eval a b c z = c
+eval a b c (num k) = I.of_nat k
+eval a b c (add s t) = eval a b c s + eval a b c t
+eval a b c (sub s t) = eval a b c s - eval a b c t
+eval a b c (mul k s) = I.of_nat k * eval a b c s
 
-pub balance : (n d : ℤ) → push n d + pull n d ≡ 𝟘
+abbrev pub push : Expr
+push = add x y
+abbrev pub pull : Expr
+pull = sub (sub (num 0) x) y
+
+pub balance : (n d : ℤ) → eval n d 𝟘 push + eval n d 𝟘 pull ≡ 𝟘
 balance n d = omega I.linear
 
-pub transfer : (a b n d : ℤ) → (a + push n d) + (b + pull n d) ≡ a + b
+pub transfer : (a b n d : ℤ) → (a + eval n d 𝟘 push) + (b + eval n d 𝟘 pull) ≡ a + b
 transfer a b n d = omega I.linear
 
--- Both sums fit signed i64 and the exact integer range of a float32.
 abbrev pub fits : ℤ → Type 0
-fits x = ((𝟘 - I.of_nat 8388607) ≤ x) × (x ≤ I.of_nat 8388607)
+fits t = ((𝟘 - I.of_nat 8388607) ≤ t) × (t ≤ I.of_nat 8388607)
+
+abbrev pub exact : ℤ → Type 0
+exact t = ((𝟘 - I.of_nat 16777214) ≤ t) × (t ≤ I.of_nat 16777214)
 
 pub bounded : (n d : ℤ) → fits n → fits d →
-    (((𝟘 - I.of_nat 16777214) ≤ push n d) × (push n d ≤ I.of_nat 16777214))
-    × (((𝟘 - I.of_nat 16777214) ≤ pull n d) × (pull n d ≤ I.of_nat 16777214))
+    exact (eval n d 𝟘 push) × exact (eval n d 𝟘 pull)
 bounded n d hn hd = omega (I.linear, hn, hd)
+
+-- After scaling by the ideal inverse masses (in hundredths), the
+-- mass-weighted corrections still cancel. Cross-multiply to stay in ℤ.
+abbrev pub weighted : ℕ → ℕ → ℤ → ℤ → Type 0
+weighted a b n d = I.of_nat b * (I.of_nat a * eval n d 𝟘 push)
+    + I.of_nat a * (I.of_nat b * eval n d 𝟘 pull) ≡ 𝟘
+
+pub materials : (n d : ℤ) → weighted 180 32 n d × weighted 180 63 n d × weighted 63 32 n d
+materials n d = omega I.linear
+
+-- Address expressions run in the broad phase and when linking the mesh.
+abbrev pub cell : Expr
+cell = add x (mul 48 (add y (mul 48 z)))
+abbrev pub cloth : Expr
+cloth = add x (mul 37 y)
+abbrev pub hair : Expr
+hair = add (add (num 1073) (mul 41 x)) y
+
+abbrev pub inside : ℤ → ℕ → Type 0
+inside v count = (𝟘 ≤ v) × (v I.< I.of_nat count)
+
+pub grid : (i j k : ℤ) → inside i 48 → inside j 48 → inside k 48 →
+    inside (eval i j k cell) 110592
+grid i j k hi hj hk = omega (I.linear, hi, hj, hk)
+
+abbrev pub interior : ℤ → Type 0
+interior v = (I.of_nat 1 ≤ v) × (v ≤ I.of_nat 46)
+
+abbrev pub offset : ℤ → Type 0
+offset v = (I.neg_of_nat 1 ≤ v) × (v ≤ I.of_nat 1)
+
+pub neighborhood : (i j k u v w : ℤ) → interior i → interior j → interior k →
+    offset u → offset v → offset w →
+    inside (eval (i + u) (j + v) (k + w) cell) 110592
+neighborhood i j k u v w hi hj hk hu hv hw = omega (I.linear, hi, hj, hk, hu, hv, hw)
+
+pub separated : (i j s p : ℤ) → inside i 37 → inside j 29 → inside s 12 → inside p 41 →
+    inside (eval i j 𝟘 cloth) 1073 × (I.of_nat 1073 ≤ eval s p 𝟘 hair)
+    × (eval s p 𝟘 hair I.< I.of_nat 1565)
+separated i j s p hi hj hs hp = omega (I.linear, hi, hj, hs, hp)
+
+-- One drop can be in the scene, past the boundary, or recycled.
+abbrev pub remaining : Expr
+remaining = sub (sub x y) z
+
+pub water : (e d r : ℤ) → eval e d r remaining + d + r ≡ e
+water e d r = omega I.linear
+
+pub replace_full : (e d r : ℤ) → eval e d r remaining ≡ I.of_nat 1200 →
+    eval (e + I.of_nat 1) d (r + I.of_nat 1) remaining ≡ I.of_nat 1200
+replace_full e d r full = omega (I.linear, full)
+
+-- This closed tuple is the only input to the arithmetic code generator.
+abbrev pub rules : Expr × Expr × Expr × Expr × Expr × Expr
+rules = (push, pull, cell, cloth, hair, remaining)

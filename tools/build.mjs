@@ -1,5 +1,9 @@
+import { generate } from './proof.mjs';
 import { mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+const start = performance.now();
+generate();
+export const proofMs = performance.now() - start;
 mkdirSync('public', { recursive: true });
 execFileSync(
   'rustc',

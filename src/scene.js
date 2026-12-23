@@ -140,6 +140,9 @@ export function createScene(canvas, sim) {
   return {
     draw,
     resize,
+    locate(point) {
+      return screen(new T.Vector3(...point));
+    },
     handle() {
       return screen(pins[3].position);
     },

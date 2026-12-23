@@ -73,30 +73,40 @@ The x coordinate is in scene units at the final tick. Contacts count point pairs
 
 ## Verification
 
-The solver files use Rattle's Rust dialect. The browser build uses `rustc` to compile the same bodies to WebAssembly. OpenRattle’s AnTT checks the integer exchange in [contact.rt](../solver/contact.rt). The native replay uses a separate macOS Rattle compiler.
+### What Open Rattle does in this build
 
-### OpenRattle contact proof
+Click **Open Rattle** to pause on a real water contact. The ring marks the midpoint at the strongest vertical normal correction in that tick. The two readings come from the solver before inverse mass scaling, in units of 2⁻²⁴. Try **Reverse one sign**. Only the comparison changes. The simulation stays frozen. Close the panel to return to the previous playback state.
 
-With Git, Node, rustup and a native build toolchain available, run from the repository root in a POSIX shell.
+1. [Contact.antt](../proofs/Contact.antt) defines six small expression trees and an interpreter over mathematical integers. It proves cancellation, transfer, exact integer bounds, ideal mass weighting for the three moving material pairs, grid and mesh bounds, and two water accounting identities.
+2. Every build runs Open Rattle’s `antt check --no-cache`. Then `antt nf` evaluates the tuple of six expressions. [The translator](../tools/laws.mjs) accepts only the listed constructors and checks every output body against [the contracted Rattle implementation](../rattle/src/main.rt). The six functions in `.build/verification/rules.rt` go into both the browser solver and the native replay.
+3. The [Rattle crate](../rattle/) separately states the preconditions and results on machine integers. [Its proofs](../rattle/proofs/Lib.antt) answer 45 compiler obligations, including intermediate overflow, casts, caller preconditions and return values. The native example combines one impulse exchange, the last legal indices and a full water pool. Its exit status must be zero.
+
+The standalone AnTT check admitted 24 declarations with zero rejections or holes. That count includes definitions. Its trusted base includes AnTT and the native natural-number extension. The normalizer can reuse a local cache. The browser also trusts the translator, Rust compiler and WebAssembly engine. The float integrator, detection, quantization, caller behavior and display remain outside these proofs. The ledger checks the actual count at runtime.
+
+### Run the checks
+
+From the repo root with Git, Node, rustup and a native toolchain, run the following.
 
 ```sh
 npm run setup:proof
 npm run proof
+npm test
 ```
 
-Setup fetches the [pinned OpenRattle source](https://github.com/openrattleorg/rattle/tree/b6352c5a055c1876b436618c859d4ed9afc05c61/antt) and builds AnTT inside `.build/`. Its Rust toolchain file selects nightly-2026-08-15. If you already have a build, skip setup and set `OPENRATTLE` to the checkout root and `ANTT` to the absolute checker path.
+Setup fetches [the pinned Open Rattle source](https://github.com/openrattleorg/rattle/tree/b6352c5a055c1876b436618c859d4ed9afc05c61/antt) and builds AnTT in `.build/` with nightly-2026-08-15. For an existing build, set `OPENRATTLE` to its checkout root and `ANTT` to the absolute checker path. The proof command also verifies that reversed reaction, grid stride 49 and missed recycling each fail their corresponding theorem.
 
-[The bridge](../tools/proof.mjs) accepts only short addition and subtraction expressions over the two scalar arguments and zero. It extracts the bodies of `push` and `pull`, inserts them in [the AnTT template](../proofs/Contact.antt), and runs `antt check --no-cache`. The generated module is in `.build/verification/src/Contact.antt`.
+On x86-64 Linux with a built Open Rattle checkout and Bazel, the [external module](../rattle/MODULE.bazel) targets the organization's compiler. This path has not been tested on Linux.
 
-For normal and drag components n and d, the updates are n + d and −n − d. AnTT checked that they cancel, that the pair’s sum stays unchanged, and that inputs bounded by 8,388,607 produce components bounded by 16,777,214. The run admitted six declarations with zero rejections or holes. Reversing the sign of the normal reaction failed the balance check.
-
-The proof assumes the checker, its native natural-number extension and the extraction step. It covers the signed integer pair before conversion back to floating point. Contact detection, quantization, the inverse-mass weighting, floating-point updates, the compilers and physical accuracy remain outside that proof.
+```sh
+cd rattle
+bazel build --override_module=rattle="$OPENRATTLE/rattle" //:spill
+```
 
 ### Native replay on Apple Silicon
 
-Set `RATTLE_SOURCE` to a built [xymoxy/rattle checkout](https://github.com/xymoxy/rattle/tree/0f74a55966aeb0c240383eca8dea049dc22af361) with `build/rattle` and `rattle/library` present. Run `npm run native` after installing the WebAssembly target.
+Set `RATTLE_SOURCE` to a built [xymoxy/rattle checkout](https://github.com/xymoxy/rattle/tree/0f74a55966aeb0c240383eca8dea049dc22af361) and `PYTHON` to Python 3.10 or newer. This separate macOS port runs `npm run contracts` through the compiler’s theorem and verdict passes on the small crate. The native checks cover the intermediate program, with the Apple Silicon backend trusted.
 
-[The replay](../tools/native.mjs) uses the native compiler's Rust dialect with `--no-fallback --unproved`. It hashes every packed position and wetness or speed value over 720 steps. Native Rattle, native Rust, and WebAssembly all returned 1,022 emitted particles, one out of bounds, and the same 64-bit checksum (`1345620686669035751`). This is a regression check of one input sequence.
+Run `npm run native` for the contract check followed by the [full scene replay](../tools/native.mjs). The latter uses the Rust dialect with `--no-fallback --unproved`. Native Rattle, native Rust and WebAssembly agreed on 1,022 emitted drops, one spill and checksum `1345620686669035751` over 720 ticks of packed positions and wetness or speed values. This checks one sequence.
 
 ### Repeat the browser run
 

@@ -1,5 +1,6 @@
 // Single-threaded WebAssembly boundary. No JS-owned pointers enter the module.
 use std::cell::RefCell;
+include!("../.build/verification/rules.rt");
 include!("world.rt");
 include!("contact.rt");
 
@@ -44,6 +45,11 @@ pub fn stat(id: usize) -> u32 {
             10 => w.ticks,
             11 => LIMIT as u32,
             12 => w.recycled,
+            // Only pass admissible arguments to the proved subtraction.
+            13 if w.drained <= w.emitted && w.recycled <= w.emitted - w.drained => {
+                remaining(w.emitted, w.drained, w.recycled)
+            }
+            13 => u32::MAX,
             _ => 0,
         }
     })
@@ -53,5 +59,23 @@ pub fn nozzle(axis: usize) -> f32 {
     SIM.with(|s| {
         let n = s.borrow().nozzle;
         [n.x, n.y, n.z][axis]
+    })
+}
+
+// IDs 0..4 are exact integers here. A zero normal means no eligible contact.
+#[no_mangle]
+pub fn contact(id: usize) -> f32 {
+    SIM.with(|s| {
+        let sample = &s.borrow().sample;
+        match id {
+            0 => sample.normal as f32,
+            1 => sample.drag as f32,
+            2 => sample.first as f32,
+            3 => sample.second as f32,
+            4 => sample.other as f32,
+            5 => sample.point.x,
+            6 => sample.point.y,
+            _ => sample.point.z,
+        }
     })
 }

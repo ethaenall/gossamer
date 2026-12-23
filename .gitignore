@@ -3,3 +3,6 @@ node_modules/
 dist/
 public/*.wasm
 .DS_Store
+
+rattle/bazel-*
+rattle/MODULE.bazel.lock

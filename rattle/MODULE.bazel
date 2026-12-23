@@ -1,0 +1,2 @@
+# Point --override_module=rattle at the rattle/ directory in Open Rattle.
+bazel_dep(name = "rattle")

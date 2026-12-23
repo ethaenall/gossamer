@@ -1,60 +1,82 @@
-// A deliberately tiny bridge. Reject anything except linear +/- expressions
-// over the two argument names and zero, including extra Rust statements.
+// Both production and development compile the checker's normal form.
+// A failed proof stops before rustc runs, even if there is an earlier build.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { lower } from './laws.mjs';
 
 const home = resolve(process.env.OPENRATTLE ?? '.build/openrattle', 'antt');
 const lib = resolve(home, 'lib');
-const dir = resolve('.build/verification');
-mkdirSync(dir + '/src', { recursive: true });
 const bin = process.env.ANTT ?? resolve(home, 'target/debug/antt');
-if (!existsSync(bin) || !existsSync(lib)) {
-  throw Error('Run npm run setup:proof or set OPENRATTLE and ANTT as described in docs/solver.md.');
-}
-writeFileSync(dir + '/src/Lib.antt', 'pub mod Contact\n');
-writeFileSync(
-  dir + '/antt-project.json',
-  JSON.stringify({
-    name: 'gossamer',
-    mounts: { std: relative(dir, lib), native: relative(dir, lib + '/native') },
-    'native-extensions': ['nat'],
-  }),
-);
-const source = readFileSync('solver/contact.rt', 'utf8');
-function translate(name) {
-  const re = new RegExp('^fn ' + name + '\\(normal: i64, drag: i64\\) -> i64 \\{([^}]+)\\}', 'gm');
-  const matches = [...source.matchAll(re)];
-  assert.equal(matches.length, 1);
-  const body = matches[0][1].trim();
-  assert.match(body, /^(normal|drag|0)( [+-] (normal|drag|0)){1,2}$/);
-  return body.replaceAll('0', '𝟘');
-}
-const text = readFileSync('proofs/Contact.antt', 'utf8')
-  .replace('PUSH_BODY', translate('push'))
-  .replace('PULL_BODY', translate('pull'));
-function check(input) {
-  writeFileSync(dir + '/src/Contact.antt', input);
-  const out = spawnSync(bin, ['check', '--no-cache', '-j', '2', 'src'], {
-    cwd: dir,
+const dir = resolve('.build/verification');
+const source = readFileSync('proofs/Contact.antt', 'utf8');
+const crate = readFileSync('rattle/src/main.rt', 'utf8');
+const file = 'src/Contact.antt';
+const check = ['check', '--no-cache', '-j', '2', 'src'];
+
+function antt(cwd, args) {
+  const out = spawnSync(bin, args, {
+    cwd,
     encoding: 'utf8',
-    env: { ...process.env, ANTT_NO_PROJECT_YAML: '1' },
+    env: {
+      ...process.env,
+      ANTT_NO_PROJECT_YAML: '1',
+      ANTT_CACHE_DIR: resolve('.build/antt-cache'),
+    },
   });
   if (out.error) throw out.error;
-  return { status: out.status, log: out.stdout + out.stderr };
+  return { status: out.status, log: out.stdout + out.stderr, output: out.stdout.trim() };
 }
-const ok = check(text);
-console.log(ok.log);
-assert.equal(ok.status, 0);
-assert.match(ok.log, /Contact.antt: 6 declaration\(s\) admitted, 0 rejected, 0 with holes/);
-assert.doesNotMatch(text, /\b(axiom|sorry)\b/);
-try {
-  const bad = check(
-    text.replace('pull normal drag = ' + translate('pull'), 'pull normal drag = normal - drag'),
+
+function project(cwd, input) {
+  mkdirSync(cwd + '/src', { recursive: true });
+  writeFileSync(cwd + '/src/Lib.antt', 'pub mod Contact\n');
+  writeFileSync(
+    cwd + '/antt-project.json',
+    JSON.stringify({
+      name: 'gossamer',
+      mounts: { std: relative(cwd, lib), native: relative(cwd, lib + '/native') },
+      'native-extensions': ['nat'],
+    }),
   );
-  assert.ok(bad.status !== 0 && /balance/.test(bad.log), bad.log);
-  console.log('Negative control passed. Reversing the normal reaction failed balance.');
-} finally {
-  writeFileSync(dir + '/src/Contact.antt', text);
+  writeFileSync(cwd + '/' + file, input);
+}
+
+export function generate() {
+  if (!existsSync(bin) || !existsSync(lib))
+    throw Error('Open Rattle is required. Run npm run setup:proof or set OPENRATTLE and ANTT.');
+  assert.doesNotMatch(source, /\b(axiom|sorry)\b/);
+  project(dir, source);
+  const ok = antt(dir, check);
+  if (ok.status !== 0) throw Error(ok.log);
+  const summary = ok.log.match(
+    /Contact.antt: \d+ declaration\(s\) admitted, 0 rejected, 0 with holes/,
+  );
+  assert.ok(summary, ok.log);
+  // Normalization may reuse dependencies locally. The independent proof check
+  // above always checks all source modules from scratch, including dependencies.
+  const nf = antt(dir, ['nf', '-j', '2', file, 'rules']);
+  if (nf.status !== 0) throw Error(nf.log);
+  const code = lower(nf.output, crate);
+  writeFileSync(dir + '/rules.rt', code);
+  console.log('Open Rattle · ' + summary[0] + ' · six rules emitted');
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  generate();
+  for (const [goal, before, after] of [
+    ['balance', 'pull = sub (sub (num 0) x) y', 'pull = sub x y'],
+    ['grid', 'cell = add x (mul 48', 'cell = add x (mul 49'],
+    ['water', 'remaining = sub (sub x y) z', 'remaining = sub x y'],
+  ]) {
+    const bad = source.replace(before, after);
+    assert.notEqual(bad, source);
+    const temp = dir + '/negative/' + goal;
+    project(temp, bad);
+    const fail = antt(temp, check);
+    assert.ok(fail.status === 1 && fail.log.includes(goal), fail.log);
+    console.log('AnTT rejected the broken ' + goal + ' rule.');
+  }
 }

@@ -81,3 +81,26 @@ test('moving nozzle, grab, comb, and tension remain finite under load', async ()
     assert.equal(s.w.stat(5), s.count + s.w.stat(6) + s.w.stat(12));
   }
 });
+
+test('inspection reads exact live reactions and accounts for recycled drops', async () => {
+  const s = await load(bytes);
+  s.settle();
+  assert.equal(s.contact(), null);
+  const kinds = new Set();
+  s.input.lift = 1;
+  for (let i = 0; i < 900; i++) {
+    if (i === 400) s.input.comb = 1;
+    s.tick();
+    const pair = s.contact();
+    if (pair) {
+      kinds.add(pair.other);
+      assert.equal(pair.water, pair.normal + pair.drag);
+      assert.equal(pair.water + pair.reaction, 0);
+      assert.notEqual(pair.water + pair.normal - pair.drag, 0);
+      assert.ok(pair.point.every(Number.isFinite));
+    }
+    assert.equal(s.w.stat(13), s.count);
+  }
+  assert.deepEqual(kinds, new Set(['Cloth', 'Hair']));
+  assert.ok(s.w.stat(12) > 0);
+});
