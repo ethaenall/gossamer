@@ -61,9 +61,9 @@ export function generate() {
   assert.ok(summary, ok.log);
   assert.match(ok.log, /Ocean.antt: 3 declaration\(s\) admitted, 0 rejected, 0 with holes/);
   const packets = ok.log.match(
-    /Spray\.antt: (\d+) declaration\(s\) admitted, 0 rejected, 0 with holes/,
+    /Spray\.antt: 13 declaration\(s\) admitted, 0 rejected, 0 with holes$/m,
   );
-  assert.ok(packets && Number(packets[1]) >= 5, ok.log);
+  assert.ok(packets, ok.log);
   console.log('Open Rattle · ' + packets[0]);
   // Normalization may reuse dependencies locally. The independent proof check
   // above always checks all source modules from scratch, including dependencies.
@@ -72,6 +72,22 @@ export function generate() {
   const code = lower(nf.output, crate);
   writeFileSync(dir + '/rules.rt', code);
   console.log('Open Rattle · ' + summary[0] + ' · six rules emitted');
+}
+
+// A parse error or an exhausted solver must not count as a counterexample.
+function expectCounterexample(goal, broken) {
+  assert.notEqual(broken, spray);
+  const temp = dir + '/negative/' + goal;
+  project(temp, source, broken);
+  const { status, log } = antt(temp, check);
+  assert.equal(status, 1, log);
+  const refusal = log.split(/\r?\n(?=\S)/).find((line) => {
+    const match = line.match(/Spray\.antt:\d+:\d+: TacticRefused: in `([^`]+)`: `omega`:/);
+    return match?.[1] === goal;
+  });
+  assert.ok(refusal?.includes(' fails, at '), log);
+  assert.doesNotMatch(refusal, /gave up|met a bound of its own/);
+  assert.match(log, /Spray\.antt: 12 declaration\(s\) admitted, 1 rejected, 0 with holes$/m);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -90,10 +106,14 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     console.log('AnTT rejected the broken ' + goal + ' rule.');
   }
   const bad = spray.replace('q ≤ h + debit p', 'q ≤ h');
-  assert.notEqual(bad, spray);
-  const temp = dir + '/negative/compete';
-  project(temp, source, bad);
-  const fail = antt(temp, check);
-  assert.ok(fail.status === 1 && fail.log.includes('compete'), fail.log);
+  expectCounterexample('compete', bad);
   console.log('AnTT rejected two withdrawals against the same starting height.');
+
+  // Forget SE. At fx = fz = 256 this drops the entire packet.
+  const missing = spray.replace(
+    /^    \(north - ne, ne, south - se, se\)$/m,
+    '    (north - ne, ne, south - se, 𝟘)',
+  );
+  expectCounterexample('deposited', missing);
+  console.log('AnTT rejected a landing that dropped the southeast credit.');
 }

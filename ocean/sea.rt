@@ -10,7 +10,7 @@ struct Sea {
     h: Vec<i32>,
     east: Vec<i32>,
     south: Vec<i32>,
-    head: Vec<i32>,
+    head: Vec<i64>,
     x: f32,
     radius: f32,
     gravity: f32,
@@ -37,7 +37,11 @@ impl Sea {
     }
 
     fn pressure(&mut self, dx: f32) {
-        self.head.copy_from_slice(&self.h);
+        // Pressure can raise the temporary head beyond a full column
+        // even when each resulting transfer fits in the live field.
+        for i in 0..self.h.len() {
+            self.head[i] = self.h[i] as i64;
+        }
         let cap = self.radius * self.radius - self.y * self.y;
         if cap <= 0.0 {
             return;
@@ -52,49 +56,53 @@ impl Sea {
                 let x = base + i as f32 * dx - self.x;
                 // A smooth, compact cap avoids a singular gradient at the rim.
                 let t = (cap - x * x - z * z).max(0.0) / (self.radius * self.radius);
-                self.head[j * n + i] += (Q * 2.2 * self.radius * t * t) as i32;
+                self.head[j * n + i] += (Q * 2.2 * self.radius * t * t) as i64;
             }
         }
     }
 
     fn advance(&mut self) {
+        for _ in 0..self.substeps {
+            self.substep();
+        }
+    }
+
+    fn substep(&mut self) {
         let n = self.n;
         let dx = SIDE / n as f32;
         let dt = 1.0 / (HZ * self.substeps as f32);
         let c = SPEED * dt / dx;
         let gain = c * c;
         let keep = 1.0 - 0.48 * dt;
-        for _ in 0..self.substeps {
-            self.tick += 1;
-            let t = self.tick as f32 * dt;
-            self.y = 11.0 - 0.5 * self.gravity * t * t;
-            self.pressure(dx);
-            // Every interior face occurs once. The four walls have zero flux.
-            for j in 0..n {
-                let start = j * n;
-                for i in start..start + n - 1 {
+        self.tick += 1;
+        let t = self.tick as f32 * dt;
+        self.y = 11.0 - 0.5 * self.gravity * t * t;
+        self.pressure(dx);
+        // Every interior face occurs once. The four walls have zero flux.
+        for j in 0..n {
+            let start = j * n;
+            for i in start..start + n - 1 {
+                transfer(
+                    &self.head,
+                    &mut self.h,
+                    &mut self.east,
+                    i,
+                    i + 1,
+                    gain,
+                    keep,
+                );
+            }
+            if j + 1 < n {
+                for i in start..start + n {
                     transfer(
                         &self.head,
                         &mut self.h,
-                        &mut self.east,
+                        &mut self.south,
                         i,
-                        i + 1,
+                        i + n,
                         gain,
                         keep,
                     );
-                }
-                if j + 1 < n {
-                    for i in start..start + n {
-                        transfer(
-                            &self.head,
-                            &mut self.h,
-                            &mut self.south,
-                            i,
-                            i + n,
-                            gain,
-                            keep,
-                        );
-                    }
                 }
             }
         }
@@ -105,7 +113,7 @@ impl Sea {
 // frozen heads, then apply both sides of the transfer to the live heights.
 #[inline(always)]
 fn transfer(
-    head: &[i32],
+    head: &[i64],
     h: &mut [i32],
     flux: &mut [i32],
     i: usize,
@@ -115,8 +123,16 @@ fn transfer(
 ) {
     let slope = ((head[i] - head[j]) as f32 * gain) as i64;
     let inertia = (flux[i] as f32 * keep) as i64;
-    let flow = i32::try_from(push(slope, inertia)).unwrap();
-    flux[i] = flow;
-    h[i] += i32::try_from(pull(slope, inertia)).unwrap();
-    h[j] += flow;
+    // Even after a landing fills a column, the next step can have
+    // inward momentum. Limit the pair together and store the actual flow.
+    let a = h[i] as i64;
+    let b = h[j] as i64;
+    let min = i32::MIN as i64;
+    let max = i32::MAX as i64;
+    let lo = (a - max).max(min - b).max(-max);
+    let hi = (a - min).min(max - b).min(max);
+    let flow = push(slope, inertia).clamp(lo, hi);
+    flux[i] = flow as i32;
+    h[i] += pull(flow, 0) as i32;
+    h[j] += push(flow, 0) as i32;
 }

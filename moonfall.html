@@ -18,12 +18,18 @@
     <aside id="panel" hidden>
       <h2>Did we lose water?</h2>
       <p>
-        Every transfer adds height to one cell and takes the same amount from its neighbor. AnTT
-        proves that paired transfers sum to zero.
+        Each drop takes water from a crest and returns it on landing. One unit raises a single
+        column by 1/65,536 of a scene unit.
       </p>
       <dl>
-        <dt>Net height change</dt>
+        <dt>Surface change</dt>
+        <dd id="surface">—</dd>
+        <dt>Airborne water</dt>
+        <dd id="airborne">—</dd>
+        <dt>Total change</dt>
         <dd id="sum">—</dd>
+        <dt>Live packets</dt>
+        <dd id="packets">—</dd>
         <dt>Water cells</dt>
         <dd id="cells">—</dd>
         <dt>Solver memory</dt>
@@ -34,8 +40,8 @@
         <dd id="speed">—</dd>
       </dl>
       <p>
-        Sampled from the running grid. Memory covers WebAssembly only. This is a wave tank with a
-        falling pressure source.
+        AnTT checks the transfer arithmetic. The totals here come from the live grid and packets.
+        Memory covers WebAssembly only.
       </p>
       <button id="save">Save run data</button>
     </aside>

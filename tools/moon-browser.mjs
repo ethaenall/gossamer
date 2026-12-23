@@ -49,15 +49,17 @@ try {
         const start = await frame(),
           tick = sea.tick;
         let now = start,
-          peak = 0;
+          peak = 0,
+          peakPackets = 0;
         while (sea.tick < 240) {
           const next = await frame();
           samples.push(next - now);
           now = next;
           if (now - start > 45000) throw Error('Physics stopped advancing');
           const s = lab.snapshot();
-          if (s.residual !== 0) throw Error('Nonzero water residual');
+          if (s.residual !== 0 || s.surface + s.airborne !== 0) throw Error('Nonzero water residual');
           peak = Math.max(peak, s.max);
+          peakPackets = Math.max(peakPackets, s.packets);
         }
         const elapsed = (now - start) / 1000;
         const canvas = document.querySelector('canvas');
@@ -71,11 +73,13 @@ try {
           ticksPerSecond: (sea.tick - tick) / elapsed,
           p95Ms: samples.sort((a, b) => a - b)[Math.ceil(0.95 * samples.length) - 1],
           peak,
+          peakPackets,
           webAssemblyBytes: sea.bytes,
         };
       });
       assert.equal(stats.size, size);
       assert.ok(stats.peak > 1);
+      assert.ok(stats.peakPackets > 0);
       report.runs.push({ phone, ...stats });
       console.log(
         phone ? 'Touch' : 'Desktop',
@@ -99,6 +103,10 @@ try {
       assert.equal(snapshot.tick, tick);
       assert.equal(snapshot.waterCells, size * size);
       assert.equal(snapshot.residual, 0);
+      assert.equal(snapshot.surface + snapshot.airborne, 0);
+      assert.equal(await page.locator('#surface').innerText(), String(snapshot.surface));
+      assert.equal(await page.locator('#airborne').innerText(), String(snapshot.airborne));
+      assert.equal(await page.evaluate(() => lab.sea.spray.length), 3 * snapshot.packets);
       await press('check');
       await press('reset');
       assert.equal(await page.evaluate(() => lab.sea.tick), 0);
@@ -112,9 +120,44 @@ try {
     );
     await page.evaluate(() => lab.advance(150));
     await shot('entry');
-    await page.evaluate(() => lab.advance(40));
+    // Draw the same impact at 60 and 30 fps on the 120 Hz solver clock.
+    const [fast, slow] = await page.evaluate(() => {
+      function frames(stride) {
+        const readings = [];
+        for (let t = stride; t <= 40; t += stride) {
+          lab.advance(stride);
+          if (t % 4 === 0) {
+            const { tick, surface, airborne, packets } = lab.snapshot();
+            readings.push([tick, surface, airborne, packets]);
+          }
+        }
+        return readings;
+      }
+      const first = frames(2);
+      document.getElementById('reset').click();
+      lab.advance(150);
+      return [first, frames(4)];
+    });
+    assert.deepEqual(fast, slow);
+    // Check the canvas itself. Hiding just the live positions should
+    // change this paused frame, and restoring them should restore it.
+    const drawn = await page.evaluate(() => {
+      const { sea } = lab;
+      const frame = () => {
+        lab.advance(0);
+        return document.querySelector('canvas').toDataURL();
+      };
+      const visible = frame();
+      const spray = Object.getOwnPropertyDescriptor(sea, 'spray');
+      Object.defineProperty(sea, 'spray', { get: () => new Float32Array() });
+      const hidden = frame();
+      Object.defineProperty(sea, 'spray', spray);
+      return visible !== hidden && visible === frame();
+    });
+    assert.ok(drawn, 'live spray must be visible in the paused frame');
     await shot('rebound');
     await press('check');
+    assert.ok((await page.evaluate(() => lab.snapshot().airborne)) > 0);
     await shot('proof');
     await press('check');
     await page.evaluate(() => lab.advance(525));

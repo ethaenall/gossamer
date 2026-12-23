@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { sprayCapacity } from './model.js';
 
 // The same sky function lights the crests and the visible sky. The far sea
 // outside the square tank is scenery. Only the height texture moves the mesh.
@@ -206,7 +207,7 @@ export function view(canvas) {
     angle = 0,
     elevation = 0,
     zoom = 1;
-  const spray = mist(scene);
+  const drawSpray = mist(scene);
   function resize() {
     renderer.setPixelRatio(Math.min(1.6, devicePixelRatio));
     renderer.setSize(innerWidth, innerHeight, false);
@@ -215,7 +216,6 @@ export function view(canvas) {
   }
   resize();
   function reset(size, r, x) {
-    spray.reset();
     uniforms.radius.value = r;
     moon.scale.setScalar(r);
     uniforms.body.value.set(x, 11, 0);
@@ -255,14 +255,13 @@ export function view(canvas) {
       range * Math.cos(angle),
     );
     camera.lookAt(x, focus, 0);
-    spray.draw(sea.tick);
+    drawSpray(sea.spray);
     renderer.render(scene, camera);
   }
   return {
     reset,
     draw,
     resize,
-    step: (sea) => spray.emit(sea, n, moon.position.x),
     rotate(dx, dy) {
       angle -= dx * 0.005;
       elevation = T.MathUtils.clamp(elevation + dy * 0.05, -5, 18);
@@ -273,29 +272,20 @@ export function view(canvas) {
   };
 }
 
-// Visual spray samples actual rising crests. Particles follow ballistic arcs
-// and do not add to the height ledger or feed forces into the grid.
+// The solver owns every flight. Drawing only copies the live xyz triples.
 function mist(scene) {
-  const count = 8000;
   const g = new T.BufferGeometry();
-  const a = new T.BufferAttribute(new Float32Array(count * 3), 3);
-  const b = new T.BufferAttribute(new Float32Array(count * 4), 4);
-  g.setAttribute('position', a);
-  g.setAttribute('launch', b);
+  const positions = new T.BufferAttribute(new Float32Array(sprayCapacity * 3), 3);
+  g.setAttribute('position', positions.setUsage(T.DynamicDrawUsage));
   const material = new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { now: { value: 0 } },
-    vertexShader: `attribute vec4 launch;
-      uniform float now;
-      varying float alpha;
+    vertexShader: `varying float alpha;
       void main(){
-        float t=now-launch.w;
-        vec3 p=position+t*launch.xyz-vec3(0.,10.*t*t,0.);
-        vec4 v=modelViewMatrix*vec4(p,1.);
+        vec4 v=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*v;
-        gl_PointSize=clamp((60.+65.*sin(launch.x*5.))/max(1.,-v.z),1.2,9.);
-        alpha=.78*smoothstep(.0,.45,p.y)*(1.-smoothstep(.35,1.28,t))*step(0.,t);
+        gl_PointSize=clamp(75./max(1.,-v.z),1.2,9.);
+        alpha=.52+.26*smoothstep(0.,.45,position.y);
       }`,
     fragmentShader: `varying float alpha;
       void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(.79,.96,1.,alpha*(1.-smoothstep(.1,.5,r)));}`,
@@ -303,43 +293,10 @@ function mist(scene) {
   const points = new T.Points(g, material);
   points.frustumCulled = false;
   scene.add(points);
-  let index, seed, size;
-  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  return {
-    reset() {
-      index = 0;
-      seed = 421;
-      size = 0;
-      g.setDrawRange(0, 0);
-    },
-    emit(sea, n, x) {
-      const field = sea.field;
-      if (sea.tick < 80 || sea.tick > 365) return;
-      for (let i = 0; i < 680; i++) {
-        const theta = rand() * 6.2832;
-        const d = rand() * 10;
-        const px = x + d * Math.cos(theta),
-          pz = d * Math.sin(theta);
-        const id = Math.floor((pz / 48 + 0.5) * n) * n + Math.floor((px / 48 + 0.5) * n);
-        const y = field[id] / 65536;
-        if (y < 0.65 || rand() > y * 0.46) continue;
-        const v = (0.5 + rand()) * (d < 1.6 ? 2 : 5);
-        a.setXYZ(index, px, y, pz);
-        b.setXYZW(
-          index,
-          Math.cos(theta) * v,
-          rand() * 5 + Math.min(y, 3) * 2.2,
-          Math.sin(theta) * v,
-          sea.tick / 120,
-        );
-        index = (index + 1) % count;
-        size = Math.min(count, size + 1);
-      }
-    },
-    draw(tick) {
-      material.uniforms.now.value = tick / 120;
-      g.setDrawRange(0, size);
-      a.needsUpdate = b.needsUpdate = true;
-    },
+  return (xyz) => {
+    g.setDrawRange(0, xyz.length / 3);
+    if (xyz.length === 0) return;
+    positions.array.set(xyz);
+    positions.needsUpdate = true;
   };
 }

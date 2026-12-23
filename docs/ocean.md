@@ -14,13 +14,13 @@ The moon starts 11 units above the mean surface and falls under constant acceler
 
 Each face receives two signed integers. One comes from the height gradient and the other from the damped flow. The same AnTT-generated `push` and `pull` functions that exchange a contact impulse in Catch the Spill now move height between columns. One height unit is 1/65,536 of a scene unit. Every column covers the same area.
 
-[AnTT](../proofs/Ocean.antt) proves by induction that the net change from any list of paired transfers is zero over the integers. The WebAssembly build checks integer overflow and narrows the pair with checked conversions. Tests separately sum the actual heights. Neither the proof nor a zero sum establishes that all the right faces were visited or that wave heights are physically accurate.
+[AnTT](../proofs/Ocean.antt) proves by induction that the net change from any list of paired transfers is zero over the integers. The solver adds pressure to a frozen copy of the heights in 64-bit integers. It limits the signed flow so both updated heights and the stored flow fit in 32 bits. Tests separately sum the actual heights. Neither the proof nor a zero sum establishes that all the right faces were visited or that wave heights are physically accurate.
 
 This is a linear wave tank with a prescribed impact, in scene units. The body does not react to the fluid. A single height per column cannot represent breaking water, rock fracture, vaporization or planetary gravity.
 
 ## Solver budget
 
-One Apple M5 Pro run with Node 22.23.1 and the WebAssembly solver. The grid spans 48 units, wave speed is 10, radius is 4 and acceleration is 16. Each 120 Hz tick gets **8.33 ms**. Finer grids need more substeps to keep wave travel below half a cell per substep.
+These measurements predate the spray changes. Widening the temporary pressure field adds four bytes per column, or 4 MiB at 1,024². The earlier run used an Apple M5 Pro with Node 22.23.1 and the WebAssembly solver. The grid spans 48 units, wave speed is 10, radius is 4 and acceleration is 16. Each 120 Hz tick gets **8.33 ms**. Finer grids need more substeps to keep wave travel below half a cell per substep.
 
 | Grid | Water cells | Substeps | Median tick | p95 tick | Wasm memory |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -40,13 +40,17 @@ Try tiling the face loops or removing a full-grid copy. Compare the same scenari
 
 ## Play Moonfall
 
-[Download the offline demo](Moonfall.zip?raw=true), unzip it and open `Moonfall.html` in a WebGL 2 browser. Choose the moon radius, horizontal offset and grid size, then press **Drop moon**. Drag to orbit, scroll to zoom, or pause and look into the cavity. An impact runs for six simulated seconds. Changing any slider or the grid resets the scene.
+For the live spray and water ledger described here, follow the [build setup](../README.md#build-from-source), run `npm run build:moon` and open `dist/Moonfall.html` in a WebGL 2 browser. The [previous offline demo](Moonfall.zip?raw=true) still uses visual spray.
 
-The **Open Rattle** panel reports the signed sum of every column’s height change. **Save run data** writes a local JSON snapshot. An empty timing field means the scene has yet to complete a sampling window. WebAssembly memory can stay at its high-water mark after reducing the grid in the same session.
+Choose the moon radius, horizontal offset and grid size, then press **Drop moon**. Drag to orbit, scroll to zoom, or pause and look into the cavity. An impact runs for six simulated seconds. Changing any slider or the grid resets the scene.
 
-The renderer reads the live height field into a texture. It draws at most 384 vertices per side across the tank, regardless of solver size. Outside the tank, the horizon is scenery. Wind ripples affect lighting. Spray follows ballistic paths launched from sampled crests and has no effect on the ledger.
+The **Open Rattle** panel adds the signed change in the surface to the water still in flight. **Save run data** writes a local JSON snapshot. An empty timing field means the scene has yet to complete a sampling window. WebAssembly memory can stay at its high-water mark after reducing the grid in the same session.
+
+The renderer reads the live height field into a texture. It draws at most 384 vertices per side across the tank, regardless of solver size. Outside the tank, the horizon is scenery. Wind ripples affect lighting. [Spray](spray.md) takes water from sampled crests and returns it on contact. The solver benchmark runs with spray disabled.
 
 ### Rendered runs
+
+The figures and HTML hash below predate the live packet solver and its position uploads.
 
 The [browser test](../tools/moon-browser.mjs) opens the offline build in headless Chrome 159 on the same M5 Pro. It samples animation frame intervals from just after tick 30 through tick 240, checks the height sum on every sampled frame and tests pause, reset, replay, sliders and JSON export. These are single runs. The touch test uses the Mac GPU and a phone-sized viewport. [Raw measurements and HTML hash](moon-browser.json)
 

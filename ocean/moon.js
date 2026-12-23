@@ -6,7 +6,7 @@ async function start() {
     document.querySelector('meta[name=kernel]')?.content ?? import.meta.env.BASE_URL + 'ocean.wasm',
   );
   if (!response.ok) throw Error('Run npm run ocean first.');
-  const sea = await ocean(await response.arrayBuffer());
+  const sea = await ocean(await response.arrayBuffer(), { spray: true });
   const canvas = $('sea');
   const scene = view(canvas);
   let running = false,
@@ -62,6 +62,9 @@ async function start() {
           ? 'Resume'
           : 'Drop moon';
     $('fps').textContent = rate ? Math.round(rate.fps) + ' fps' : '— fps';
+    $('surface').textContent = String(s.surface);
+    $('airborne').textContent = String(s.airborne);
+    $('packets').textContent = s.packets.toLocaleString();
     $('sum').textContent = String(s.residual);
     $('cells').textContent = (n * n).toLocaleString();
     $('ram').textContent = (sea.bytes / 1048576).toFixed(2) + ' MiB';
@@ -91,12 +94,9 @@ async function start() {
     show();
   }
   function advance(k) {
-    for (let i = 0; i < k; i++) {
-      const t = performance.now();
-      sea.advance();
-      cost += performance.now() - t;
-      scene.step(sea);
-    }
+    const t = performance.now();
+    sea.advance(k);
+    cost += performance.now() - t;
     ticks += k;
     dirty = true;
   }
