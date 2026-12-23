@@ -37,3 +37,26 @@ Each size started in a fresh module. The [benchmark](../tools/scale.mjs) timed 1
 ## Help reach the next size
 
 Try tiling the face loops or removing a full-grid copy. Compare the same scenario at 512² and 768², include the CPU and toolchain, and attach the JSON. Keep the fixed timestep, exact ledger and replay tests. The next target is p95 below 8.33 ms at 768² on the same machine.
+
+## Play Moonfall
+
+[Download the offline demo](Moonfall.zip?raw=true), unzip it and open `Moonfall.html` in a WebGL 2 browser. Choose the moon radius, horizontal offset and grid size, then press **Drop moon**. Drag to orbit, scroll to zoom, or pause and look into the cavity. An impact runs for six simulated seconds. Changing any slider or the grid resets the scene.
+
+The **Open Rattle** panel reports the signed sum of every column’s height change. **Save run data** writes a local JSON snapshot. An empty timing field means the scene has yet to complete a sampling window. WebAssembly memory can stay at its high-water mark after reducing the grid in the same session.
+
+The renderer reads the live height field into a texture. It draws at most 384 vertices per side across the tank, regardless of solver size. Outside the tank, the horizon is scenery. Wind ripples affect lighting. Spray follows ballistic paths launched from sampled crests and has no effect on the ledger.
+
+### Rendered runs
+
+The [browser test](../tools/moon-browser.mjs) opens the offline build in headless Chrome 159 on the same M5 Pro. It samples animation frame intervals from just after tick 30 through tick 240, checks the height sum on every sampled frame and tests pause, reset, replay, sliders and JSON export. These are single runs. The touch test uses the Mac GPU and a phone-sized viewport. [Raw measurements and HTML hash](moon-browser.json)
+
+| Layout | Grid | Frames/s | Physics ticks/s | p95 frame interval |
+| --- | ---: | ---: | ---: | ---: |
+| Desktop 1280 × 800 | 256² | 60.0 | 120.0 | 16.8 ms |
+| Desktop 1280 × 800 | 512² | 60.0 | 119.4 | 16.7 ms |
+| Desktop 1280 × 800 | 1,024² | 27.9 | 27.9 | 50.0 ms |
+| Touch emulation 390 × 844 | 256² | 60.0 | 119.4 | 16.8 ms |
+
+At 768² and above, the demo advances at most one physics tick per frame to keep the controls responsive. The clock slows under load. The solver budget table measures the unrestricted kernel separately.
+
+Use `npm run browser:moon` with Google Chrome installed to repeat the render test. Use `npm run build:moon -- --zip` with Python 3 to rebuild the download, then `node tools/moon-capture.mjs` with Chrome and WebP tools for the README. The preview plays four ticks every 66 ms.

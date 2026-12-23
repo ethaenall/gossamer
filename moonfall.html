@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Moonfall · Gossamer</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./ocean/moon.css" />
+  </head>
+  <body>
+    <canvas id="sea" aria-label="3D ocean impact. Drag to orbit, scroll to zoom."></canvas>
+    <header>
+      <div class="identity"><i>Gossamer</i><b>Moonfall</b></div>
+      <button id="check" aria-expanded="false" aria-controls="panel">
+        <svg viewBox="0 0 24 24"><path d="M3 7h17l-4-4m5 14H4l4 4" /></svg>Open Rattle
+      </button>
+    </header>
+    <aside id="panel" hidden>
+      <h2>Did we lose water?</h2>
+      <p>
+        Every transfer adds height to one cell and takes the same amount from its neighbor. AnTT
+        proves that paired transfers sum to zero.
+      </p>
+      <dl>
+        <dt>Net height change</dt>
+        <dd id="sum">—</dd>
+        <dt>Water cells</dt>
+        <dd id="cells">—</dd>
+        <dt>Solver memory</dt>
+        <dd id="ram">—</dd>
+        <dt>Physics per tick</dt>
+        <dd id="cost">—</dd>
+        <dt>Simulation speed</dt>
+        <dd id="speed">—</dd>
+      </dl>
+      <p>
+        Sampled from the running grid. Memory covers WebAssembly only. This is a wave tank with a
+        falling pressure source.
+      </p>
+      <button id="save">Save run data</button>
+    </aside>
+    <div id="loading" role="status">Preparing the ocean…</div>
+    <footer hidden>
+      <div class="readout">
+        <b id="stage">Ready</b><span id="time">0.00 s</span><span id="crest">Crest 0.00</span
+        ><span id="fps">— fps</span>
+      </div>
+      <div class="dock">
+        <label
+          >Radius <output for="radius">4</output
+          ><input id="radius" type="range" min="2" max="6" step=".25" value="4"
+        /></label>
+        <label
+          >Offset <output for="offset">0</output
+          ><input id="offset" type="range" min="-8" max="8" step=".5" value="0"
+        /></label>
+        <label
+          >Grid<select id="grid">
+            <option>96</option>
+            <option>192</option>
+            <option selected>256</option>
+            <option>384</option>
+            <option>512</option>
+            <option>768</option>
+            <option>1024</option>
+          </select></label
+        >
+        <button id="run">Drop moon</button>
+        <button id="reset" aria-label="Reset impact" title="Reset (R)">
+          <svg viewBox="0 0 24 24"><path d="M4 4v6h6M4.4 10A8 8 0 1 1 5 17" /></svg>
+        </button>
+      </div>
+      <div class="hint">Drag to orbit · Change a setting to reset · Space to play</div>
+    </footer>
+    <script type="module" src="./ocean/moon.js"></script>
+  </body>
+</html>

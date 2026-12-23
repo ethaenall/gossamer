@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { generate } from './proof.mjs';
-generate();
+if (process.argv.includes('--both')) await import('./build.mjs');
+else generate();
 mkdirSync('public', { recursive: true });
 execFileSync(
   'rustc',

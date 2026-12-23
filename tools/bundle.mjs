@@ -3,8 +3,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 const read = (name) => readFileSync(name, 'utf8');
-const html = read('dist/index.html');
-const kernel = readFileSync('dist/solver.wasm').toString('base64');
+const moon = process.argv.includes('--moonfall');
+const name = moon ? 'Moonfall' : 'Gossamer';
+const dir = moon ? '.build/moonfall/' : 'dist/';
+const html = read(dir + (moon ? 'moonfall.html' : 'index.html'));
+const kernel = readFileSync(dir + (moon ? 'ocean.wasm' : 'solver.wasm')).toString('base64');
 const page = html
   .replace(
     '<head>',
@@ -12,7 +15,7 @@ const page = html
   )
   .replace(
     /<link rel="stylesheet"[^>]+href="\.\/([^"]+)">/,
-    (_, css) => '<style>' + read('dist/' + css) + '</style>',
+    (_, css) => '<style>' + read(dir + css) + '</style>',
   )
   .replace(
     /<script type="module"[^>]+src="\.\/([^"]+)"><\/script>/,
@@ -20,20 +23,20 @@ const page = html
       '<script type="module">\n/*\n' +
       read('node_modules/three/LICENSE') +
       '\n*/\n' +
-      read('dist/' + js).replace(/<\/script/gi, '<\\/script') +
+      read(dir + js).replace(/<\/script/gi, '<\\/script') +
       '\n</script>',
   );
 assert.ok(page.includes('<style>') && page.includes('<script type="module">'));
 assert.ok(!page.includes('src="./assets/'));
-writeFileSync('dist/Gossamer.html', page);
-console.log('Open dist/Gossamer.html in a WebGL 2 browser.');
+writeFileSync('dist/' + name + '.html', page);
+console.log('Open dist/' + name + '.html in a WebGL 2 browser.');
 if (process.argv.includes('--zip')) {
   execFileSync('python3', [
     '-c',
     `
 import zipfile, pathlib
-with zipfile.ZipFile('docs/Gossamer.zip','w') as z:
-    for path in ['dist/Gossamer.html','LICENSE']:
+with zipfile.ZipFile('docs/${name}.zip','w') as z:
+    for path in ['dist/${name}.html','LICENSE']:
         f=pathlib.Path(path)
         z.writestr(zipfile.ZipInfo(f.name),f.read_bytes(),zipfile.ZIP_DEFLATED)
 `,
