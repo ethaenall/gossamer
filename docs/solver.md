@@ -97,6 +97,8 @@ npm test
 
 Setup fetches [the pinned Open Rattle source](https://github.com/openrattleorg/rattle/tree/b6352c5a055c1876b436618c859d4ed9afc05c61/antt) and builds AnTT in `.build/` with nightly-2026-08-15. For an existing build, set `OPENRATTLE` to its checkout root and `ANTT` to the absolute checker path. The proof command also verifies that reversed reaction, grid stride 49 and missed recycling each fail their corresponding theorem.
 
+Three more checks break the ocean model. One lets a face reach a cell past the tank, one pushes at both cells and one computes the push and pull from different inputs. In each case AnTT must give a counterexample at the induction step of `conserved`.
+
 ### Bazel on x86-64 Linux
 
 Run these commands from the Gossamer root after the proof setup above. Set `RATTLE_SOURCE` to the absolute path of a [built Open Rattle checkout](https://github.com/openrattleorg/rattle/tree/23f51cad19b15dcdd2945e4dd970b7e03238c72c/rattle#building-from-source) containing `rattle/build/rattle`. Leave `OPENRATTLE` and `ANTT` unset to keep using the pinned checker. The [external module](../rattle/MODULE.bazel) uses the compiler in `RATTLE_SOURCE`.
