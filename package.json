@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "kernel": "node tools/build.mjs",
-    "dev": "npm run kernel && vite --host 127.0.0.1",
+    "dev": "node tools/ocean.mjs --both && vite --host 127.0.0.1",
     "build": "node tools/release.mjs",
     "test": "npm run kernel && node --test tests/*.test.mjs",
     "proof": "node tools/proof.mjs",
@@ -19,7 +19,9 @@
     "ocean": "node tools/ocean.mjs",
     "scale": "npm run ocean && node tools/scale.mjs",
     "test:ocean": "npm run ocean && node --test ocean/sea.test.mjs",
-    "native:ocean": "npm run ocean && node tools/native-ocean.mjs"
+    "native:ocean": "npm run ocean && node tools/native-ocean.mjs",
+    "build:moon": "node tools/moon-build.mjs",
+    "browser:moon": "npm run build:moon && node tools/moon-browser.mjs"
   },
   "dependencies": {
     "three": "0.180.0"

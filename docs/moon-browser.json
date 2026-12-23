@@ -1,0 +1,71 @@
+{
+  "cpu": "Apple M5 Pro",
+  "browser": "159.0.8154.113",
+  "html": "5fe06cee0b20b0a85a39429b68b7d88bc2cc8af3bcafd65f69bb91db8d7a2481",
+  "runs": [
+    {
+      "phone": false,
+      "size": 256,
+      "buffer": [
+        1280,
+        800
+      ],
+      "frames": 104,
+      "from": 33,
+      "to": 241,
+      "fps": 60.001153868343636,
+      "ticksPerSecond": 120.00230773668727,
+      "p95Ms": 16.799999999999727,
+      "peak": 4.279632568359375,
+      "webAssemblyBytes": 2424832
+    },
+    {
+      "phone": false,
+      "size": 512,
+      "buffer": [
+        1280,
+        800
+      ],
+      "frames": 105,
+      "from": 32,
+      "to": 241,
+      "fps": 60.003428767358116,
+      "ticksPerSecond": 119.43539630836045,
+      "p95Ms": 16.700000000000728,
+      "peak": 4.384979248046875,
+      "webAssemblyBytes": 5767168
+    },
+    {
+      "phone": false,
+      "size": 1024,
+      "buffer": [
+        1280,
+        800
+      ],
+      "frames": 209,
+      "from": 31,
+      "to": 240,
+      "fps": 27.93034785978698,
+      "ticksPerSecond": 27.93034785978698,
+      "p95Ms": 50,
+      "peak": 4.608551025390625,
+      "webAssemblyBytes": 18546688
+    },
+    {
+      "phone": true,
+      "size": 256,
+      "buffer": [
+        624,
+        1350
+      ],
+      "frames": 104,
+      "from": 34,
+      "to": 241,
+      "fps": 60.00461573967229,
+      "ticksPerSecond": 119.43226402030926,
+      "p95Ms": 16.799999999999955,
+      "peak": 4.279632568359375,
+      "webAssemblyBytes": 2424832
+    }
+  ]
+}

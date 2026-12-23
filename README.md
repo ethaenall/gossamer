@@ -4,7 +4,7 @@
 
 **Water, cloth, and hair in one real-time simulation.** Grab the low corner before the water spills.
 
-[**Download the demo**](https://github.com/ethaenall/gossamer/raw/refs/heads/main/docs/Gossamer.zip) · [Build from source](#build-from-source) · [Solver and benchmarks](docs/solver.md)
+[**Download Catch the Spill**](docs/Gossamer.zip?raw=true) · [**Try Moonfall**](#moonfall) · [Build from source](#build-from-source) · [Solver and benchmarks](docs/solver.md)
 
 Unzip it and open `Gossamer.html` in a WebGL 2 browser. It runs offline. If you have reduced motion turned on, press Play.
 
@@ -22,6 +22,21 @@ Unzip it and open `Gossamer.html` in a WebGL 2 browser. It runs offline. If you 
 *Captured from the simulation. The demo computes the motion as you play.*
 
 Grab anywhere on the cloth to make a fold. Drag the background to orbit, scroll to zoom, or click the frame rate to see live memory and timing. **Save stats** exports a snapshot to your device. **Space** pauses, **R** resets, and **H** hides the controls.
+
+## Moonfall
+
+**Drop a moon into the ocean.** Try it off center. Watch the cavity close, the jet rise and the first wave bounce off the near wall. Click **Open Rattle** to see whether any water went missing.
+
+[**Download Moonfall**](docs/Moonfall.zip?raw=true) · [How the waves work](docs/ocean.md) · [Scale results](docs/ocean.md#solver-budget)
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/art/moonfall-still.webp">
+  <img src="docs/art/moonfall.webp" alt="A cratered moon drops into the ocean. A circular wave spreads out and a jet rises from the cavity." width="100%">
+</picture>
+
+*Half-speed capture of the live wave tank. The moon drives a pressure wave. Rock fracture and vaporization are outside this model.*
+
+The 512² grid ran at 60 FPS and 119.4 physics ticks per second on an Apple M5 Pro. A million cells slowed it to 27.9 ticks per second. [Try the performance challenge](docs/ocean.md#help-reach-the-next-size).
 
 ## Vision
 
@@ -41,7 +56,7 @@ Gossamer solves those contacts in the same time step. Click **Open Rattle** duri
 
 In two identical 5.6-second pours, **187 particles left the scene with the corner down. When I lifted it after 1.6 seconds, none did.** Neither run reached the recycling limit.
 
-## How fast is it?
+## How fast is Catch the Spill?
 
 The checked build took **2.28 seconds** with dependencies installed. The whole demo fits in one **545 KiB** file. On an Apple M5 Pro, the first moving frame took **240 ms** from opening the file in Chrome. As the water hit the cloth and hair, the solver ran **120 physics updates per second** at **60 frames per second**.
 
@@ -49,7 +64,7 @@ The checked build took **2.28 seconds** with dependencies installed. The whole d
 
 The 3.38 MiB figure covers the solver’s WebAssembly buffer. The highest RAM reading for Chrome was **743 MiB** across its processes, including the browser itself. A blank tab in a fresh session measured **628 MiB**. Build tools peaked at **345 MiB**.
 
-[See the measurements](docs/solver.md#measurements) · [Download the image](https://github.com/ethaenall/gossamer/raw/refs/heads/main/docs/art/performance.png) · [Raw results](docs/profile.json)
+[See the measurements](docs/solver.md#measurements) · [Download the image](docs/art/performance.png?raw=true) · [Raw results](docs/profile.json)
 
 ## Build from source
 
@@ -62,8 +77,6 @@ npm run setup:proof
 npm run dev
 ```
 
-`npm run build` creates the standalone HTML file. Run `npm run profile` to measure your machine and `npm run card` to save a shareable image. Use `npm test` to repeat the pours or [check the contact proof and native replay](docs/solver.md#verification).
+The dev server opens Catch the Spill at `/` and Moonfall at `/moonfall.html`. Use `npm run build` for the standalone cloth demo or `npm run build:moon` for the ocean. Run `npm run profile` to measure your machine and `npm run card` to save a shareable image. Use `npm test` to repeat the pours or [check the contact proof and native replay](docs/solver.md#verification).
 
 [Apache 2.0](LICENSE) · [Suggest a harder scene](https://github.com/ethaenall/gossamer/issues/new)
-
-[Moonfall ocean benchmark](docs/ocean.md) · [Run the scale test](tools/scale.mjs)
