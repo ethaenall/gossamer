@@ -95,12 +95,27 @@ npm test
 
 Setup fetches [the pinned Open Rattle source](https://github.com/openrattleorg/rattle/tree/b6352c5a055c1876b436618c859d4ed9afc05c61/antt) and builds AnTT in `.build/` with nightly-2026-08-15. For an existing build, set `OPENRATTLE` to its checkout root and `ANTT` to the absolute checker path. The proof command also verifies that reversed reaction, grid stride 49 and missed recycling each fail their corresponding theorem.
 
-On x86-64 Linux with a built Open Rattle checkout and Bazel, the [external module](../rattle/MODULE.bazel) targets the organization's compiler. This path has not been tested on Linux.
+On x86-64 Linux with a built Open Rattle checkout and Bazel, the [external module](../rattle/MODULE.bazel) targets the organization's compiler.
 
 ```sh
 cd rattle
 bazel build --override_module=rattle="$OPENRATTLE/rattle" //:spill
+bazel-bin/spill
 ```
+
+This was tested on Ubuntu 24.04 x86-64 with Open Rattle 23f51ca and Bazel 9.3.1. The build ran the contracts, theorem, typing and verdict steps for the crate and `core`. The same 45 answers in [Lib.antt](../rattle/proofs/Lib.antt) discharged the compiler's obligations, and `bazel-bin/spill` exited with zero. Removing a field from Lib.antt or adding an unknown one fails the theorem step, so the count matches the macOS driver. A cold build took about ten minutes.
+
+### Native replay on x86-64 Linux
+
+Set `RATTLE_SOURCE` to the Open Rattle checkout root and `RATTLE_TARGET` to `x86_64-linux`, then build the kernel and run the replay. `npm run contracts` needs the macOS driver, so skip it here. The Bazel build above checks the contracted crate instead.
+
+```sh
+npm run kernel
+RATTLE_SOURCE="$OPENRATTLE" RATTLE_TARGET=x86_64-linux node tools/native.mjs
+RATTLE_SOURCE="$OPENRATTLE" RATTLE_TARGET=x86_64-linux node tools/native-ocean.mjs
+```
+
+With Open Rattle 23f51ca, native Rattle, native Rust and WebAssembly agreed on 1,022 emitted drops, one spill and checksum `1345620686669035751`, the same as on Apple Silicon. All 36,864 ocean cells matched after 240 ticks.
 
 ### Native replay on Apple Silicon
 

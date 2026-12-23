@@ -1,5 +1,6 @@
 // Full-scene parity runs use the independent, unproved execution path.
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 export function compileNative(root, name, source, output) {
@@ -16,13 +17,15 @@ export function compileNative(root, name, source, output) {
     const name = spec.split(',')[0];
     return name + '=library/' + name + '/src/lib.rt' + spec.slice(name.length);
   });
+  // The macOS port builds at the checkout root, Open Rattle under rattle/.
+  const bin = [root + '/build/rattle', root + '/rattle/build/rattle'].find((v) => existsSync(v));
   execFileSync(
-    root + '/build/rattle',
+    bin ?? root + '/build/rattle',
     [
       'build',
       '--unproved',
       '--target',
-      'arm64-macos',
+      process.env.RATTLE_TARGET ?? 'arm64-macos',
       '-O3',
       '--whole-program',
       '--no-fallback',
