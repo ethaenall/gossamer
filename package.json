@@ -1,0 +1,24 @@
+{
+  "name": "gossamer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "kernel": "node tools/build.mjs",
+    "dev": "npm run kernel && vite --host 127.0.0.1",
+    "build": "npm run kernel && vite build --base=./ && node tools/bundle.mjs",
+    "test": "npm run kernel && node --test tests/*.test.mjs",
+    "proof": "node tools/proof.mjs",
+    "bench": "npm run kernel && node tools/bench.mjs",
+    "native": "npm run kernel && node tools/native.mjs",
+    "browser": "npm run build && node tools/browser.mjs",
+    "setup:proof": "sh tools/setup-proof.sh"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1",
+    "vite": "7.3.8"
+  }
+}

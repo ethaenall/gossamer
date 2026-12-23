@@ -1,0 +1,442 @@
+// Rattle's Rust dialect. One length unit is approximately a metre.
+// Work in displacements (velocity * fixed dt). Never feed a display delta
+// into the integrator. Pins, gravity and the source are external forces.
+use std::ops::{Add, Mul, Sub};
+
+const NX: usize = 37;
+const NZ: usize = 29;
+const SHEET: usize = NX * NZ;
+const STRANDS: usize = 12;
+const POINTS: usize = 41;
+const START: usize = SHEET + STRANDS * POINTS;
+const LIMIT: usize = 1200;
+const CLOTH: u8 = 0;
+const HAIR: u8 = 1;
+const WATER: u8 = 2;
+const STEP: f32 = 1.0 / 120.0;
+const CELL: f32 = 0.20;
+const GRID: usize = 48;
+const LOW: usize = SHEET - 1;
+
+#[derive(Clone, Copy, Default)]
+struct V {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+fn v(x: f32, y: f32, z: f32) -> V {
+    V { x, y, z }
+}
+impl Add for V {
+    type Output = Self;
+    fn add(self, b: Self) -> V {
+        v(self.x + b.x, self.y + b.y, self.z + b.z)
+    }
+}
+impl Sub for V {
+    type Output = Self;
+    fn sub(self, b: Self) -> V {
+        v(self.x - b.x, self.y - b.y, self.z - b.z)
+    }
+}
+impl Mul<f32> for V {
+    type Output = Self;
+    fn mul(self, k: f32) -> V {
+        v(self.x * k, self.y * k, self.z * k)
+    }
+}
+impl V {
+    fn dot(self, b: Self) -> f32 {
+        self.x * b.x + self.y * b.y + self.z * b.z
+    }
+    fn limited(self, m: f32) -> Self {
+        let s = self.dot(self);
+        if s > m * m {
+            self * (m / s.sqrt())
+        } else {
+            self
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Body {
+    p: V,
+    old: V,
+    w: f32,
+    kind: u8,
+    wet: f32,
+}
+impl Body {
+    fn new(p: V, w: f32, kind: u8) -> Self {
+        Self {
+            p,
+            old: p,
+            w,
+            kind,
+            wet: 0.0,
+        }
+    }
+}
+struct Link {
+    a: usize,
+    b: usize,
+    rest: f32,
+    k: f32,
+}
+struct Pair {
+    a: usize,
+    b: usize,
+    gap: f32,
+    k: f32,
+    drag: f32,
+}
+
+struct World {
+    bodies: Vec<Body>,
+    links: Vec<Link>,
+    pairs: Vec<Pair>,
+    heads: Vec<i32>,
+    next: Vec<i32>,
+    output: Vec<f32>,
+    flow: f32,
+    lift: f32,
+    comb: f32,
+    taut: f32,
+    nozzle: V,
+    grab: usize,
+    target: V,
+    ticks: u32,
+    cursor: usize,
+    emitted: u32,
+    drained: u32,
+    recycled: u32,
+    seed: u32,
+    hits: [u32; 3], // water/cloth, water/hair, hair/cloth in the last step
+}
+fn ease(x: f32, t: f32, rate: f32) -> f32 {
+    x + (t - x).clamp(-rate, rate)
+}
+impl World {
+    fn new() -> Self {
+        let mut s = Self {
+            bodies: Vec::with_capacity(START + LIMIT),
+            links: Vec::new(),
+            pairs: Vec::with_capacity(20000),
+            heads: vec![-1; GRID * GRID * GRID],
+            next: vec![-1; START + LIMIT],
+            output: vec![0.0; (START + LIMIT) * 4],
+            flow: 0.0,
+            lift: 0.0,
+            comb: 0.0,
+            taut: 0.5,
+            nozzle: v(0.06, 2.12, -0.04),
+            grab: START,
+            target: V::default(),
+            ticks: 0,
+            cursor: 0,
+            emitted: 0,
+            drained: 0,
+            recycled: 0,
+            seed: 802315,
+            hits: [0; 3],
+        };
+        for j in 0..NZ {
+            for i in 0..NX {
+                let u = i as f32 / (NX - 1) as f32;
+                let t = j as f32 / (NZ - 1) as f32;
+                let p = v(
+                    4.6 * (u - 0.5),
+                    1.0 - 1.90 * u * t - 0.20 * t - 0.45 * (u * (1.0 - u) + t * (1.0 - t)),
+                    3.46 * (t - 0.5),
+                );
+                let a = j * NX + i;
+                let pinned = (i == 0 || i == NX - 1) && (j == 0 || j == NZ - 1);
+                s.bodies
+                    .push(Body::new(p, if pinned { 0.0 } else { 0.32 }, CLOTH));
+                // Warp, weft, bias and two-hop bend links, all in rest coordinates.
+                let mut link = |b, rest, k| s.links.push(Link { a, b, rest, k });
+                if i > 0 {
+                    link(a - 1, 0.141, 0.97);
+                }
+                if j > 0 {
+                    link(a - NX, 0.141, 0.97);
+                }
+                if i > 0 && j > 0 {
+                    link(a - NX - 1, 0.1994, 0.46);
+                }
+                if i + 1 < NX && j > 0 {
+                    link(a - NX + 1, 0.1994, 0.46);
+                }
+                if i > 1 {
+                    link(a - 2, 0.282, 0.16);
+                }
+                if j > 1 {
+                    link(a - NX * 2, 0.282, 0.16);
+                }
+            }
+        }
+        for strand in 0..STRANDS {
+            let offset = strand as f32 - 5.5;
+            for j in 0..POINTS {
+                let a = s.bodies.len();
+                let p = v(
+                    -2.12 + 0.094 * j as f32,
+                    1.19 + offset * 0.004,
+                    -0.44 + offset * 0.043 + 0.020 * j as f32,
+                );
+                s.bodies
+                    .push(Body::new(p, if j == 0 { 0.0 } else { 0.63 }, HAIR));
+                if j > 0 {
+                    s.links.push(Link {
+                        a,
+                        b: a - 1,
+                        rest: 0.097,
+                        k: 1.0,
+                    });
+                }
+                if j > 1 {
+                    s.links.push(Link {
+                        a,
+                        b: a - 2,
+                        rest: 0.194,
+                        k: 0.58,
+                    });
+                }
+                if j > 3 {
+                    s.links.push(Link {
+                        a,
+                        b: a - 4,
+                        rest: 0.388,
+                        k: 0.14,
+                    });
+                }
+            }
+        }
+        s
+    }
+    fn random(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        self.seed as f32 / 4294967296.0 - 0.5
+    }
+    fn pour(&mut self, rate: f32) {
+        self.flow += rate * STEP;
+        // A hexagonal section every fourth tick keeps the source from
+        // injecting overlaps (which would explode on the first projection).
+        if self.flow < 7.0 {
+            return;
+        }
+        self.flow -= 7.0;
+        for (u, vv) in [
+            (0., 0.),
+            (1., 0.),
+            (-1., 0.),
+            (0.5, 0.866),
+            (-0.5, 0.866),
+            (0.5, -0.866),
+            (-0.5, -0.866),
+        ] {
+            let x = u * 0.125 + self.random() * 0.002;
+            let z = vv * 0.125 + self.random() * 0.002;
+            let p = self.nozzle + v(x, 0.0, z);
+            let mut drop = Body::new(p, 1.8, WATER);
+            drop.old = p + v(x * 0.001, 0.032, z * 0.001);
+            if self.bodies.len() < START + LIMIT {
+                self.bodies.push(drop);
+            } else {
+                self.bodies[START + self.cursor] = drop;
+                self.cursor = (self.cursor + 1) % LIMIT;
+                self.recycled += 1;
+            }
+            self.emitted += 1;
+        }
+    }
+    fn integrate(&mut self) {
+        let mut i = 0;
+        while i < self.bodies.len() {
+            let b = &mut self.bodies[i];
+            if b.kind == WATER && (b.p.y < -3.0 || b.p.x.abs() > 4.2 || b.p.z.abs() > 4.2) {
+                self.bodies.swap_remove(i);
+                self.drained += 1;
+                continue;
+            }
+            if b.w != 0.0 {
+                let decay = match b.kind {
+                    CLOTH => 0.984,
+                    HAIR => 0.986,
+                    _ => 0.999,
+                };
+                let vel = (b.p - b.old).limited(0.108) * decay;
+                b.old = b.p;
+                b.p = b.p + vel + v(0.0, -9.81 * STEP * STEP, 0.0);
+            }
+            b.wet *= 0.996;
+            i += 1;
+        }
+    }
+    fn anchors(&mut self, lift: f32, comb: f32, tension: f32) {
+        self.lift = ease(self.lift, lift, 0.014);
+        self.comb = ease(self.comb, comb, 0.012);
+        self.taut = ease(self.taut, tension, 0.01);
+        let corner = &mut self.bodies[LOW];
+        corner.old = corner.p;
+        corner.p = v(
+            2.30 - 0.21 * self.lift,
+            -1.10 + 2.63 * self.lift,
+            1.73 - 0.10 * self.lift,
+        );
+        for i in 0..STRANDS {
+            let a = SHEET + i * POINTS;
+            let root = &mut self.bodies[a];
+            root.old = root.p;
+            root.p.z = -0.44 + (i as f32 - 5.5) * 0.043 - 0.78 * self.comb;
+            root.p.y = 1.19 + 0.24 * self.comb;
+        }
+    }
+    fn constraints(&mut self, reverse: bool) {
+        let scale = 1.048 - 0.096 * self.taut;
+        let b = &mut self.bodies;
+        for idx in 0..self.links.len() {
+            let l = &self.links[if reverse {
+                self.links.len() - 1 - idx
+            } else {
+                idx
+            }];
+            let a = b[l.a];
+            let c = b[l.b];
+            let delta = a.p - c.p;
+            let len = delta.dot(delta).sqrt();
+            if len < 0.000001 {
+                continue;
+            }
+            let rest = if a.kind == CLOTH {
+                l.rest * scale
+            } else {
+                l.rest
+            };
+            let k = if a.kind == CLOTH && l.k < 0.9 {
+                l.k * (0.45 + self.taut)
+            } else {
+                l.k
+            };
+            let d = delta * ((1.0 - rest / len) * k / (a.w + c.w));
+            b[l.a].p = a.p - d * a.w;
+            b[l.b].p = c.p + d * c.w;
+        }
+        // A movable comb catches the middle of the lock and lifts it clear.
+        // With the comb retracted all but the roots are free.
+        if self.comb > 0.001 {
+            for i in 0..STRANDS {
+                let p = &mut b[SHEET + i * POINTS + 25].p;
+                let goal = v(-0.08, 1.14, -1.34 + (i as f32 - 5.5) * 0.046);
+                *p = *p + (goal - *p).limited(0.012) * self.comb;
+            }
+        }
+        if self.grab < SHEET && b[self.grab].w > 0.0 {
+            let p = &mut b[self.grab].p;
+            *p = *p + (self.target - *p).limited(0.015);
+        }
+    }
+    // A cell is wider than the longest interaction. Insert after querying
+    // so every pair is projected once, regardless of its material order.
+    fn neighbors(&mut self) {
+        self.pairs.clear();
+        self.heads.fill(-1);
+        let g = GRID as i32;
+        for i in 0..self.bodies.len() {
+            let a = self.bodies[i];
+            let coord = |x: f32| ((x / CELL + 24.0) as i32).clamp(1, g - 2);
+            let cell = coord(a.p.x) + g * (coord(a.p.y) + g * coord(a.p.z));
+            if a.kind != CLOTH {
+                for z in -1..=1 {
+                    for y in -1..=1 {
+                        let base = cell + g * (y + g * z);
+                        for x in -1..=1 {
+                            let mut k = self.heads[(base + x) as usize];
+                            while k >= 0 {
+                                let j = k as usize;
+                                k = self.next[j];
+                                let b = self.bodies[j];
+                                let d = a.p - b.p;
+                                if d.dot(d) > CELL * CELL {
+                                    continue;
+                                }
+                                let (gap, stiffness, drag) = match (a.kind, b.kind) {
+                                    (WATER, WATER) => (0.124, 0.81, 0.018),
+                                    (WATER, HAIR) => (0.110, 0.70, 0.085),
+                                    (WATER, CLOTH) => (0.144, 0.86, 0.012),
+                                    (HAIR, CLOTH) => (0.125, 0.78, 0.054),
+                                    _ => {
+                                        if (i - SHEET) / POINTS == (j - SHEET) / POINTS {
+                                            continue;
+                                        }
+                                        (0.057, 0.52, 0.018)
+                                    }
+                                };
+                                self.pairs.push(Pair {
+                                    a: i,
+                                    b: j,
+                                    gap,
+                                    k: stiffness,
+                                    drag,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            self.next[i] = self.heads[cell as usize];
+            self.heads[cell as usize] = i as i32;
+        }
+    }
+    fn contacts(&mut self, count: bool) {
+        for pair in &self.pairs {
+            let (left, right) = self.bodies.split_at_mut(pair.a);
+            let a = &mut right[0];
+            let b = &mut left[pair.b];
+            if project(a, b, pair.gap, pair.k, pair.drag) && a.kind != b.kind {
+                if a.kind == WATER {
+                    a.wet = 1.0;
+                    b.wet = (b.wet + 0.07).min(1.0);
+                }
+                if count {
+                    let key = if a.kind == HAIR { 2 } else { b.kind as usize };
+                    self.hits[key] += 1;
+                }
+            }
+        }
+    }
+    fn step(&mut self, rate: f32, lift: f32, comb: f32, tension: f32, x: f32, z: f32) {
+        self.ticks += 1;
+        self.hits = [0; 3];
+        self.nozzle.x = ease(self.nozzle.x, x, 0.037);
+        self.nozzle.z = ease(self.nozzle.z, z, 0.037);
+        self.pour(rate);
+        self.integrate();
+        self.anchors(lift, comb, tension);
+        self.constraints(false);
+        self.neighbors();
+        self.contacts(true);
+        self.constraints(true);
+        self.constraints(false);
+        self.contacts(false);
+        self.constraints(true);
+        self.contacts(false);
+    }
+    fn write(&mut self) {
+        for i in 0..self.bodies.len() {
+            let b = self.bodies[i];
+            let o = i * 4;
+            self.output[o] = b.p.x;
+            self.output[o + 1] = b.p.y;
+            self.output[o + 2] = b.p.z;
+            self.output[o + 3] = if b.kind == WATER {
+                // Motion footprint of a drop over one step, used by the surface pass.
+                (b.p.y - b.old.y).abs().min(0.1)
+            } else {
+                b.wet
+            };
+        }
+    }
+}

@@ -1,0 +1,57 @@
+// Single-threaded WebAssembly boundary. No JS-owned pointers enter the module.
+use std::cell::RefCell;
+include!("world.rt");
+include!("contact.rt");
+
+thread_local! { static SIM: RefCell<World> = RefCell::new(World::new()); }
+#[no_mangle]
+pub fn reset() {
+    SIM.with(|s| *s.borrow_mut() = World::new());
+}
+#[no_mangle]
+pub fn tick(rate: f32, lift: f32, comb: f32, tension: f32, x: f32, z: f32) {
+    SIM.with(|s| s.borrow_mut().step(rate, lift, comb, tension, x, z));
+}
+#[no_mangle]
+pub fn grab(index: usize, x: f32, y: f32, z: f32) {
+    SIM.with(|s| {
+        let mut w = s.borrow_mut();
+        w.grab = index;
+        w.target = v(x, y, z);
+    });
+}
+#[no_mangle]
+pub fn read() -> *const f32 {
+    SIM.with(|s| {
+        let mut w = s.borrow_mut();
+        w.write();
+        w.output.as_ptr()
+    })
+}
+#[no_mangle]
+pub fn stat(id: usize) -> u32 {
+    SIM.with(|s| {
+        let w = s.borrow();
+        match id {
+            0 => NX as u32,
+            1 => NZ as u32,
+            2 => STRANDS as u32,
+            3 => POINTS as u32,
+            4 => w.bodies.len() as u32,
+            5 => w.emitted,
+            6 => w.drained,
+            7..=9 => w.hits[id - 7],
+            10 => w.ticks,
+            11 => LIMIT as u32,
+            12 => w.recycled,
+            _ => 0,
+        }
+    })
+}
+#[no_mangle]
+pub fn nozzle(axis: usize) -> f32 {
+    SIM.with(|s| {
+        let n = s.borrow().nozzle;
+        [n.x, n.y, n.z][axis]
+    })
+}

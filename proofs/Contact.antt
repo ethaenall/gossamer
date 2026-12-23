@@ -1,0 +1,25 @@
+-- Substitutions are generated only from the two scalar Rattle functions.
+use native.Int as I
+from native.Int use ℤ, 𝟘, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ◌≡◌
+
+abbrev pub push : ℤ → ℤ → ℤ
+push normal drag = PUSH_BODY
+
+abbrev pub pull : ℤ → ℤ → ℤ
+pull normal drag = PULL_BODY
+
+pub balance : (n d : ℤ) → push n d + pull n d ≡ 𝟘
+balance n d = omega I.linear
+
+pub transfer : (a b n d : ℤ) → (a + push n d) + (b + pull n d) ≡ a + b
+transfer a b n d = omega I.linear
+
+-- Both sums fit signed i64 and the exact integer range of a float32.
+abbrev pub fits : ℤ → Type 0
+fits x = ((𝟘 - I.of_nat 8388607) ≤ x) × (x ≤ I.of_nat 8388607)
+
+pub bounded : (n d : ℤ) → fits n → fits d →
+    (((𝟘 - I.of_nat 16777214) ≤ push n d) × (push n d ≤ I.of_nat 16777214))
+    × (((𝟘 - I.of_nat 16777214) ≤ pull n d) × (pull n d ≤ I.of_nat 16777214))
+bounded n d hn hd = omega (I.linear, hn, hd)

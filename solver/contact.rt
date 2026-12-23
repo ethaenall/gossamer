@@ -1,0 +1,48 @@
+// Rattle, Rust dialect. The two integer expressions are also the input to
+// tools/proof.mjs. A normal correction and tangential drag share one scale.
+fn push(normal: i64, drag: i64) -> i64 {
+    normal + drag
+}
+fn pull(normal: i64, drag: i64) -> i64 {
+    0 - normal - drag
+}
+
+const SCALE: f32 = 16777216.0;
+fn impulse(normal: f32, drag: f32) -> (f32, f32) {
+    let n = (normal * SCALE).clamp(-8388607.0, 8388607.0) as i64;
+    let d = (drag * SCALE).clamp(-8388607.0, 8388607.0) as i64;
+    (push(n, d) as f32 / SCALE, pull(n, d) as f32 / SCALE)
+}
+
+// Project two bodies apart. The common step duration is absorbed in the
+// multipliers. A zero inverse mass transfers the reaction to a support.
+fn project(a: &mut Body, b: &mut Body, gap: f32, stiffness: f32, friction: f32) -> bool {
+    let delta = a.p - b.p;
+    let d2 = delta.dot(delta);
+    let w = a.w + b.w;
+    if d2 < 1.0e-12 || w == 0.0 {
+        return false;
+    }
+    let dist = d2.sqrt();
+    let dir = delta * (1.0 / dist);
+    let penetration = gap - dist;
+    let liquid = a.kind == WATER && b.kind == WATER;
+    if penetration < 0.0 && (!liquid || dist > gap * 1.45) {
+        return false;
+    }
+    // A small cohesive tail holds the jet and droplets together. Limit
+    // tangential drag so contact can never reverse the sliding velocity.
+    if penetration < 0.0 && a.wet == 0.0 && b.wet == 0.0 {
+        return false;
+    }
+    let strength = if penetration < 0.0 { 0.009 } else { stiffness };
+    let normal = dir * (penetration * strength / w);
+    let slip = (b.p - b.old) - (a.p - a.old);
+    let drag = (slip - dir * slip.dot(dir)) * (friction / w);
+    let (ax, bx) = impulse(normal.x, drag.x);
+    let (ay, by) = impulse(normal.y, drag.y);
+    let (az, bz) = impulse(normal.z, drag.z);
+    a.p = a.p + v(ax, ay, az) * a.w;
+    b.p = b.p + v(bx, by, bz) * b.w;
+    true
+}

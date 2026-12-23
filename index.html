@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#061318" />
+    <title>Gossamer · Catch the spill</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas
+      id="view"
+      aria-label="Live water, cloth and hair simulation. Drag the cloth or the brass nozzle. Drag the background to orbit."
+    ></canvas>
+    <div id="loading" role="status">Preparing the cloth…</div>
+    <main hidden>
+      <header>
+        <div class="brand">Gossamer</div>
+        <div class="scene">Catch the spill</div>
+        <div class="actions">
+          <button
+            id="metrics"
+            aria-controls="stats"
+            aria-expanded="false"
+            title="Frame times and scene details"
+          >
+            <canvas width="114" height="44" id="graph"></canvas><span id="fps">— fps</span>
+          </button>
+          <button id="pause" class="round" aria-label="Pause" title="Pause or play (space)">
+            <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg>
+          </button>
+          <button id="reset" class="round" aria-label="Reset scene" title="Reset scene (R)">
+            <svg viewBox="0 0 24 24"><path d="M4 4v6h6M4.3 10a8 8 0 1 1 .6 6" /></svg>
+          </button>
+        </div>
+      </header>
+      <aside id="stats" hidden>
+        <h2>Frame times</h2>
+        <dl>
+          <dt>Last 3 s · median / p95</dt>
+          <dd id="frames">—</dd>
+          <dt>Physics per frame</dt>
+          <dd id="physics">—</dd>
+          <dt>Simulation speed</dt>
+          <dd id="speed">—</dd>
+          <dt>Water particles</dt>
+          <dd id="drops">—</dd>
+          <dt>Spilled / recycled</dt>
+          <dd id="lost">—</dd>
+          <dt>Cloth vertices</dt>
+          <dd id="verts">—</dd>
+          <dt>Hair guides</dt>
+          <dd id="guides">—</dd>
+        </dl>
+        <div id="gpu"></div>
+      </aside>
+      <button id="handle" class="handle" aria-label="Lift or lower the corner">
+        <i></i><span>Lift corner</span>
+      </button>
+      <button
+        id="nozzle"
+        aria-label="Move water source with arrow keys"
+        title="Drag to aim the pour"
+      ></button>
+      <footer>
+        <div id="hint">Drag the nozzle to aim · Grab the cloth · Drag empty space to orbit</div>
+        <div class="dock">
+          <button id="pour" aria-pressed="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 2C9 7 5 10 5 14a7 7 0 0 0 14 0c0-4-4-7-7-12ZM9 14q0 3 3 3" />
+            </svg>
+            <span>Stop pour</span>
+          </button>
+          <label
+            >Corner <output for="lift"></output
+            ><input type="range" id="lift" min="0" max="100" value="0"
+          /></label>
+          <label
+            >Tension <output for="tension"></output
+            ><input type="range" id="tension" min="0" max="100" value="50"
+          /></label>
+          <button id="comb" aria-pressed="false">
+            <svg viewBox="0 0 24 24">
+              <path d="M3 7C11 7 12 18 21 12M3 11C11 11 12 22 21 16M3 3C11 3 12 14 21 8" />
+            </svg>
+            <span>Pull hair</span>
+          </button>
+        </div>
+      </footer>
+    </main>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

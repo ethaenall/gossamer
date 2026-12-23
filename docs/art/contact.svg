@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" width="960" height="260" role="img" aria-labelledby="title desc">
+  <title id="title">Impulse at a water–hair contact</title>
+  <desc id="desc">A water particle at left touches a hair strand at right. Equal length arrows point apart from their contact. The water receives minus J and the strand receives plus J.</desc>
+  <defs>
+    <radialGradient id="field" cx=".5" cy=".5" r=".55">
+      <stop stop-color="#0c3139"/>
+      <stop offset="1" stop-color="#031015"/>
+    </radialGradient>
+    <radialGradient id="water" cx=".44" cy=".52" r=".6">
+      <stop stop-color="#083039"/>
+      <stop offset=".46" stop-color="#0a3d48"/>
+      <stop offset=".71" stop-color="#136877"/>
+      <stop offset=".83" stop-color="#358c95"/>
+      <stop offset=".89" stop-color="#498d95"/>
+      <stop offset=".97" stop-color="#0a424c"/>
+      <stop offset="1" stop-color="#062a36"/>
+    </radialGradient>
+    <linearGradient id="ice" x1=".3" y1=".05" x2=".7" y2=".95">
+      <stop stop-color="#e2ffff"/>
+      <stop offset=".21" stop-color="#95cbd8"/>
+      <stop offset=".5" stop-color="#508695"/>
+      <stop offset=".86" stop-color="#75d2d4"/>
+      <stop offset="1" stop-color="#eafff9"/>
+    </linearGradient>
+    <linearGradient id="copper" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#913d22"/>
+      <stop offset=".27" stop-color="#eda269"/>
+      <stop offset=".46" stop-color="#ffdcad"/>
+      <stop offset=".71" stop-color="#c2683b"/>
+      <stop offset="1" stop-color="#78341b"/>
+    </linearGradient>
+    <g id="drop">
+      <circle r="90" fill="url(#water)" stroke="url(#ice)" stroke-width="2"/>
+      <path d="M-86-9Q-77-70-23-84Q-76-58-86-9" fill="#e0ffff"/>
+      <path d="M-61-48Q-29-90 17-75Q-21-77-61-48" fill="#a8e0ee" opacity=".72"/>
+      <ellipse cx="-45" cy="-57" rx="10" ry="4" transform="rotate(-37 -45 -57)" fill="#f2ffff"/>
+      <path d="M11 84Q67 79 83 15Q44 77 11 84" fill="#bbfaf9" opacity=".8"/>
+      <path d="M54 46Q39 68-2 73Q36 73 54 46M-81 21Q-79 46-46 64Q-73 42-81 21" fill="#d6ffff" opacity=".6"/>
+    </g>
+    <path id="strand" d="M584-24C505 24 480 71 480 130S532 234 646 293"/>
+  </defs>
+  <path fill="url(#field)" d="M0 0h960v260H0z"/>
+  <g opacity=".83">
+    <use href="#drop" transform="translate(278 68) scale(.14)"/>
+    <use href="#drop" transform="translate(240 42) scale(.052)"/>
+    <use href="#drop" transform="translate(314 27) scale(.067)"/>
+    <use href="#drop" transform="translate(299 228) scale(.09)"/>
+  </g>
+  <use href="#drop" transform="translate(390 130)"/>
+  <g fill="none" stroke="url(#copper)">
+    <path d="M634-20C553 10 517 76 526 131S556 236 698 289" opacity=".28" stroke-width="2"/>
+    <path d="M678-30C543 29 522 71 514 119S572 224 676 276" opacity=".4" stroke-width="2"/>
+    <path d="M613-23C566 16 503 42 504 121S585 234 657 294" opacity=".69" stroke-width="3"/>
+    <path d="M581-5C549 23 516 62 500 147S541 220 682 282" opacity=".48" stroke-width="1.6"/>
+    <path d="M698-20C624 2 524 48 537 142S642 258 720 271" opacity=".2" stroke-width="1.5"/>
+    <use href="#strand" transform="translate(7)" stroke="#6e311e" stroke-width="15"/>
+    <use href="#strand" transform="translate(4)" stroke-width="8"/>
+    <use href="#strand" transform="translate(12)" stroke-width="1.5"/>
+  </g>
+  <g stroke-linejoin="round" stroke-width="5" stroke="#031418">
+    <path d="M467 130H254" stroke-width="10"/>
+    <path d="M493 130H706" stroke-width="10"/>
+    <path d="M234 130l32-14-4 14 4 14z" fill="#a4ebf2"/>
+    <path d="M726 130l-32-14 4 14-4 14z" fill="#ffb980"/>
+    <path d="M467 130H255" stroke="#a4ebf2"/>
+    <path d="M493 130H705" stroke="#ffb980"/>
+    <circle cx="480" cy="130" r="10" fill="#fff2d6"/>
+  </g>
+  <g font-family="Georgia, 'Times New Roman', serif" text-anchor="middle" font-style="italic" font-size="53">
+    <text x="120" y="120" fill="#e0fbff">Water</text>
+    <text x="840" y="120" fill="#ffe8d2">Hair</text>
+    <text x="120" y="180" fill="#a4ebf2" font-size="42">−J</text>
+    <text x="840" y="180" fill="#ffb980" font-size="42">+J</text>
+  </g>
+</svg>
