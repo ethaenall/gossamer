@@ -4,8 +4,12 @@ export async function ocean(bytes) {
   } = await WebAssembly.instantiate(bytes);
   let n, field, tick;
   return {
-    reset(size = 192, radius = 4, x = 0, gravity = 16) {
-      if (!w.init(size, radius, x, gravity)) throw RangeError('Unsupported ocean setup');
+    reset(size = 192, radius = 4, x = 0, gravity = 16, density) {
+      const ok =
+        density === undefined
+          ? w.init(size, radius, x, gravity)
+          : w.init_floating(size, radius, x, gravity, density);
+      if (!ok) throw RangeError('Unsupported ocean setup');
       n = size;
       field = new Int32Array(w.memory.buffer, w.heights(), n * n);
       tick = 0;
@@ -22,6 +26,9 @@ export async function ocean(bytes) {
     },
     get y() {
       return w.moon();
+    },
+    get immersion() {
+      return w.immersion();
     },
     get bytes() {
       return w.memory.buffer.byteLength;

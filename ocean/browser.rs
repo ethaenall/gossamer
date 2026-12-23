@@ -23,6 +23,28 @@ pub fn init(n: usize, radius: f32, x: f32, gravity: f32) -> bool {
     true
 }
 #[no_mangle]
+pub fn init_floating(n: usize, radius: f32, x: f32, gravity: f32, density: f32) -> bool {
+    if !(0.1..=4.0).contains(&density) || radius < 1.0 || !init(n, radius, x, gravity) {
+        return false;
+    }
+    SEA.with(|s| {
+        s.borrow_mut().as_mut().unwrap().body = Some(Floating {
+            density,
+            lift_speed: 0.0,
+            lift: 0.0,
+        });
+    });
+    true
+}
+#[no_mangle]
+pub fn immersion() -> f32 {
+    SEA.with(|s| {
+        let state = s.borrow();
+        let sea = state.as_ref().unwrap();
+        sea.immersion(SIDE / sea.n as f32)
+    })
+}
+#[no_mangle]
 pub fn step() {
     SEA.with(|s| s.borrow_mut().as_mut().unwrap().advance());
 }

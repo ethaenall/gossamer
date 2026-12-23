@@ -16,6 +16,14 @@ struct Sea {
     gravity: f32,
     tick: u32,
     y: f32,
+    // None keeps the original prescribed trajectory, including its replays.
+    body: Option<Floating>,
+}
+
+struct Floating {
+    density: f32, // body density divided by water density
+    lift_speed: f32,
+    lift: f32,
 }
 
 impl Sea {
@@ -33,6 +41,37 @@ impl Sea {
             gravity,
             tick: 0,
             y: 11.0,
+            body: None,
+        }
+    }
+
+    // Integrate the wet part of each vertical chord under the *live* surface.
+    // Use the same columns in the denominator so a fully wet body gives 1
+    // even near the resolution limit. Floating mode requires radius >= 1.
+    fn immersion(&self, dx: f32) -> f32 {
+        let r = self.radius;
+        let base = (0.5 - self.n as f32 * 0.5) * dx;
+        let ix = |v: f32| (((v - base) / dx) as usize).min(self.n - 1);
+        let mut wet = 0.0_f64;
+        let mut full = 0.0_f64;
+        for j in ix(-r)..=ix(r) {
+            let z = base + j as f32 * dx;
+            for i in ix(self.x - r)..=ix(self.x + r) {
+                let x = base + i as f32 * dx - self.x;
+                let rr = r * r - x * x - z * z;
+                if rr <= 0.0 {
+                    continue;
+                }
+                let half = rr.sqrt();
+                let surface = self.h[j * self.n + i] as f32 / Q;
+                wet += (surface - self.y + half).clamp(0.0, 2.0 * half) as f64;
+                full += (2.0 * half) as f64;
+            }
+        }
+        if full > 0.0 {
+            (wet / full) as f32
+        } else {
+            0.0
         }
     }
 
@@ -65,9 +104,21 @@ impl Sea {
         let gain = c * c;
         let keep = 1.0 - 0.48 * dt;
         for _ in 0..self.substeps {
+            // Gravity stays analytic. Integrate only the buoyant correction
+            // from the start of this substep, before overwriting the surface.
+            let lift = if self.body.is_some() {
+                let fraction = self.immersion(dx);
+                let body = self.body.as_mut().unwrap();
+                let dv = dt * self.gravity * fraction / body.density;
+                body.lift += dt * (body.lift_speed + 0.5 * dv);
+                body.lift_speed += dv;
+                body.lift
+            } else {
+                0.0
+            };
             self.tick += 1;
             let t = self.tick as f32 * dt;
-            self.y = 11.0 - 0.5 * self.gravity * t * t;
+            self.y = 11.0 - 0.5 * self.gravity * t * t + lift;
             self.pressure(dx);
             // Every interior face occurs once. The four walls have zero flux.
             for j in 0..n {
