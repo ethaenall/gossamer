@@ -9,6 +9,7 @@ const root = resolve(process.env.RATTLE_SOURCE);
 const work = resolve('.build/native');
 mkdirSync(work, { recursive: true });
 let code = ['world', 'contact'].map((n) => readFileSync('solver/' + n + '.rt', 'utf8')).join('\n');
+code = readFileSync('.build/verification/rules.rt', 'utf8') + '\n' + code;
 code += '\n' + readFileSync('solver/replay.rs', 'utf8');
 writeFileSync(work + '/spill.rt', '#![dialect(Rust)]\n' + code);
 writeFileSync(work + '/spill.rs', code);

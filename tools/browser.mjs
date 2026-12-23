@@ -3,7 +3,11 @@ import { chromium } from 'playwright';
 import { pathToFileURL } from 'node:url';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-gpu'] });
+const browser = await chromium.launch({
+  channel: 'chrome',
+  headless: true,
+  args: ['--enable-gpu'],
+});
 const results = [];
 mkdirSync('.build', { recursive: true });
 try {
@@ -26,7 +30,8 @@ try {
     const ready = () =>
       page.waitForFunction(
         () =>
-          window.lab !== undefined || document.getElementById('loading').textContent.includes('Couldn'),
+          window.lab !== undefined ||
+          document.getElementById('loading').textContent.includes('Couldn'),
       );
     const wait = (condition) => page.waitForFunction(condition, null, { timeout: 4500 });
     const press = async (id) => {
@@ -41,6 +46,18 @@ try {
     assert.deepEqual(errors, []);
     await wait(() => lab.sim.count > 300);
     await capture('initial');
+    await press('inspect');
+    assert.ok(await run(() => lab.paused && lab.sim.contact() !== null));
+    assert.equal(await page.locator('#net').innerText(), '0');
+    await capture('contact');
+    const original = await run(() => lab.sim.contact());
+    await press('flip');
+    assert.notEqual(await page.locator('#net').innerText(), '0');
+    assert.deepEqual(await run(() => lab.sim.contact()), original);
+    await press('flip');
+    assert.equal(await page.locator('#net').innerText(), '0');
+    await press('close');
+    await wait(() => !lab.paused);
     const p0 = await run(() => lab.scene.handle());
     await press('handle');
     await wait(() => lab.sim.input.lift === 1 && lab.sim.read()[(lab.sim.cloth - 1) * 4 + 1] > 1.5);
@@ -71,7 +88,9 @@ try {
       assert.ok(await run(() => lab.sim.input.x > 0.25));
       const down = await run(() => lab.scene.hit({ clientX: 470, clientY: 340 }));
       assert.ok(Number.isInteger(down));
-      const y0 = await run(() => lab.sim.read()[lab.scene.hit({ clientX: 470, clientY: 340 }) * 4 + 1]);
+      const y0 = await run(
+        () => lab.sim.read()[lab.scene.hit({ clientX: 470, clientY: 340 }) * 4 + 1],
+      );
       await page.mouse.move(470, 340);
       await page.mouse.down();
       await page.mouse.move(471, 290, { steps: 6 });

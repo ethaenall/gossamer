@@ -1,22 +1,32 @@
-// Rattle, Rust dialect. The two integer expressions are also the input to
-// tools/proof.mjs. A normal correction and tangential drag share one scale.
-fn push(normal: i64, drag: i64) -> i64 {
-    normal + drag
-}
-fn pull(normal: i64, drag: i64) -> i64 {
-    0 - normal - drag
+// push and pull come from the checked AnTT normal form. Capture one actual
+// Y component before inverse-mass scaling, in exact integer units of 2^-24.
+#[derive(Default)]
+struct ContactSample {
+    point: V,
+    other: u8,
+    normal: i64,
+    drag: i64,
+    first: i64,
+    second: i64,
 }
 
 const SCALE: f32 = 16777216.0;
-fn impulse(normal: f32, drag: f32) -> (f32, f32) {
+fn impulse(normal: f32, drag: f32) -> (i64, i64, i64, i64) {
     let n = (normal * SCALE).clamp(-8388607.0, 8388607.0) as i64;
     let d = (drag * SCALE).clamp(-8388607.0, 8388607.0) as i64;
-    (push(n, d) as f32 / SCALE, pull(n, d) as f32 / SCALE)
+    (push(n, d), pull(n, d), n, d)
 }
 
 // Project two bodies apart. The common step duration is absorbed in the
 // multipliers. A zero inverse mass transfers the reaction to a support.
-fn project(a: &mut Body, b: &mut Body, gap: f32, stiffness: f32, friction: f32) -> bool {
+fn project(
+    a: &mut Body,
+    b: &mut Body,
+    gap: f32,
+    stiffness: f32,
+    friction: f32,
+    sample: &mut ContactSample,
+) -> bool {
     let delta = a.p - b.p;
     let d2 = delta.dot(delta);
     let w = a.w + b.w;
@@ -39,10 +49,21 @@ fn project(a: &mut Body, b: &mut Body, gap: f32, stiffness: f32, friction: f32) 
     let normal = dir * (penetration * strength / w);
     let slip = (b.p - b.old) - (a.p - a.old);
     let drag = (slip - dir * slip.dot(dir)) * (friction / w);
-    let (ax, bx) = impulse(normal.x, drag.x);
-    let (ay, by) = impulse(normal.y, drag.y);
-    let (az, bz) = impulse(normal.z, drag.z);
-    a.p = a.p + v(ax, ay, az) * a.w;
-    b.p = b.p + v(bx, by, bz) * b.w;
+    let (ax, bx, _, _) = impulse(normal.x, drag.x);
+    let (ay, by, n, d) = impulse(normal.y, drag.y);
+    let (az, bz, _, _) = impulse(normal.z, drag.z);
+    if a.kind == WATER && b.kind != WATER && n.abs() > sample.normal.abs() {
+        *sample = ContactSample {
+            point: (a.p + b.p) * 0.5,
+            other: b.kind,
+            normal: n,
+            drag: d,
+            first: ay,
+            second: by,
+        };
+    }
+    let unscale = |x: i64| x as f32 / SCALE;
+    a.p = a.p + v(unscale(ax), unscale(ay), unscale(az)) * a.w;
+    b.p = b.p + v(unscale(bx), unscale(by), unscale(bz)) * b.w;
     true
 }

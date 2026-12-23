@@ -31,11 +31,11 @@ I wanted to grab a corner just as the water started to spill and see if I could 
 
 Hair makes that harder. The current pulls the strands along, and those same strands can split the stream. That changes where the water collects and how the cloth sags.
 
-Gossamer solves those contacts in the same time step. The first rule I checked with [OpenRattle](https://github.com/openrattleorg/rattle) was whether a water particle and a strand get equal and opposite impulses.
+Gossamer solves those contacts in the same time step. Click **Open Rattle** during a pour. The simulation freezes on a real contact. Reverse one sign to see how an extra kick sneaks into the system.
 
 ![Equal and opposite impulses at a single contact. The water receives minus J and the hair receives plus J.](docs/art/contact.svg)
 
-[The proof](proofs/Contact.antt) covers the integer arithmetic for that exchange. The [simulation tests](tests/solver.test.mjs) check what happens to the whole scene.
+[Open Rattle](https://github.com/openrattleorg/rattle) checks the [math](proofs/Contact.antt) behind six functions used by the demo. Every build runs AnTT, then compiles those rules into the solver. [See the contracts, tests and limits of the proof](docs/solver.md#verification).
 
 ## Did it catch the spill?
 
@@ -43,21 +43,22 @@ In two identical 5.6-second pours, **187 particles left the scene with the corne
 
 ## How fast is it?
 
-The whole demo fits in one **539 KiB** file. On an Apple M5 Pro, the first moving frame took **443 ms** from opening the file in Chrome. As the water hit the cloth and hair, the solver ran **120 physics updates per second** at **30 frames per second**.
+The checked build took **2.28 seconds** with dependencies installed. The whole demo fits in one **545 KiB** file. On an Apple M5 Pro, the first moving frame took **240 ms** from opening the file in Chrome. As the water hit the cloth and hair, the solver ran **120 physics updates per second** at **60 frames per second**.
 
-[![Gossamer on an Apple M5 Pro. 120 physics updates per second at 30 fps. Median build time 1.96 seconds with dependencies installed, 443 ms to first motion, 3.38 MiB of WebAssembly memory.](docs/art/performance.png)](docs/solver.md#measurements)
+[![Gossamer on an Apple M5 Pro. 120 physics updates per second at 60 fps. Median build time 2.28 seconds including the AnTT check with dependencies installed, 240 ms to first motion, 3.38 MiB of WebAssembly memory.](docs/art/performance.png)](docs/solver.md#measurements)
 
-The 3.38 MiB figure covers the solver’s WebAssembly buffer. The highest RAM reading for Chrome was **735 MiB** across its processes, including the browser itself. A blank tab in a fresh session measured **627 MiB**. Build tools peaked at **365 MiB**.
+The 3.38 MiB figure covers the solver’s WebAssembly buffer. The highest RAM reading for Chrome was **743 MiB** across its processes, including the browser itself. A blank tab in a fresh session measured **628 MiB**. Build tools peaked at **345 MiB**.
 
 [See the measurements](docs/solver.md#measurements) · [Download the image](https://github.com/ethaenall/gossamer/raw/refs/heads/main/docs/art/performance.png) · [Raw results](docs/profile.json)
 
 ## Build from source
 
-With Node 22.12+ and Rust installed, run these commands from the repo root.
+With Git, Node 22.12+, rustup and a native build toolchain installed, run these commands from the repo root.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 npm ci
+npm run setup:proof
 npm run dev
 ```
 

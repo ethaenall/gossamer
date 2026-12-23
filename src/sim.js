@@ -23,6 +23,19 @@ export class Simulation {
   get count() {
     return this.w.stat(4) - this.start;
   }
+  contact() {
+    const c = this.w.contact;
+    if (!c(0)) return null;
+    return {
+      tick: this.w.stat(10),
+      other: c(4) === 0 ? 'Cloth' : 'Hair',
+      normal: c(0),
+      drag: c(1),
+      water: c(2),
+      reaction: c(3),
+      point: [c(5), c(6), c(7)],
+    };
+  }
   read() {
     const addr = this.w.read();
     return new Float32Array(this.w.memory.buffer, addr, this.w.stat(4) * 4);

@@ -111,6 +111,7 @@ struct World {
     drained: u32,
     recycled: u32,
     seed: u32,
+    sample: ContactSample,
     hits: [u32; 3], // water/cloth, water/hair, hair/cloth in the last step
 }
 fn ease(x: f32, t: f32, rate: f32) -> f32 {
@@ -138,6 +139,7 @@ impl World {
             drained: 0,
             recycled: 0,
             seed: 802315,
+            sample: ContactSample::default(),
             hits: [0; 3],
         };
         for j in 0..NZ {
@@ -149,7 +151,7 @@ impl World {
                     1.0 - 1.90 * u * t - 0.20 * t - 0.45 * (u * (1.0 - u) + t * (1.0 - t)),
                     3.46 * (t - 0.5),
                 );
-                let a = j * NX + i;
+                let a = cloth_index(i as u32, j as u32) as usize;
                 let pinned = (i == 0 || i == NX - 1) && (j == 0 || j == NZ - 1);
                 s.bodies
                     .push(Body::new(p, if pinned { 0.0 } else { 0.32 }, CLOTH));
@@ -178,7 +180,7 @@ impl World {
         for strand in 0..STRANDS {
             let offset = strand as f32 - 5.5;
             for j in 0..POINTS {
-                let a = s.bodies.len();
+                let a = hair_index(strand as u32, j as u32) as usize;
                 let p = v(
                     -2.12 + 0.094 * j as f32,
                     1.19 + offset * 0.004,
@@ -287,7 +289,7 @@ impl World {
             1.73 - 0.10 * self.lift,
         );
         for i in 0..STRANDS {
-            let a = SHEET + i * POINTS;
+            let a = hair_index(i as u32, 0) as usize;
             let root = &mut self.bodies[a];
             root.old = root.p;
             root.p.z = -0.44 + (i as f32 - 5.5) * 0.043 - 0.78 * self.comb;
@@ -328,7 +330,7 @@ impl World {
         // With the comb retracted all but the roots are free.
         if self.comb > 0.001 {
             for i in 0..STRANDS {
-                let p = &mut b[SHEET + i * POINTS + 25].p;
+                let p = &mut b[hair_index(i as u32, 25) as usize].p;
                 let goal = v(-0.08, 1.14, -1.34 + (i as f32 - 5.5) * 0.046);
                 *p = *p + (goal - *p).limited(0.012) * self.comb;
             }
@@ -347,13 +349,14 @@ impl World {
         for i in 0..self.bodies.len() {
             let a = self.bodies[i];
             let coord = |x: f32| ((x / CELL + 24.0) as i32).clamp(1, g - 2);
-            let cell = coord(a.p.x) + g * (coord(a.p.y) + g * coord(a.p.z));
+            let (cx, cy, cz) = (coord(a.p.x), coord(a.p.y), coord(a.p.z));
+            let cell = cell_index(cx as u32, cy as u32, cz as u32);
             if a.kind != CLOTH {
                 for z in -1..=1 {
                     for y in -1..=1 {
-                        let base = cell + g * (y + g * z);
                         for x in -1..=1 {
-                            let mut k = self.heads[(base + x) as usize];
+                            let id = cell_index((cx + x) as u32, (cy + y) as u32, (cz + z) as u32);
+                            let mut k = self.heads[id as usize];
                             while k >= 0 {
                                 let j = k as usize;
                                 k = self.next[j];
@@ -395,7 +398,7 @@ impl World {
             let (left, right) = self.bodies.split_at_mut(pair.a);
             let a = &mut right[0];
             let b = &mut left[pair.b];
-            if project(a, b, pair.gap, pair.k, pair.drag) && a.kind != b.kind {
+            if project(a, b, pair.gap, pair.k, pair.drag, &mut self.sample) && a.kind != b.kind {
                 if a.kind == WATER {
                     a.wet = 1.0;
                     b.wet = (b.wet + 0.07).min(1.0);
@@ -410,6 +413,7 @@ impl World {
     fn step(&mut self, rate: f32, lift: f32, comb: f32, tension: f32, x: f32, z: f32) {
         self.ticks += 1;
         self.hits = [0; 3];
+        self.sample = ContactSample::default();
         self.nozzle.x = ease(self.nozzle.x, x, 0.037);
         self.nozzle.z = ease(self.nozzle.z, z, 0.037);
         self.pour(rate);

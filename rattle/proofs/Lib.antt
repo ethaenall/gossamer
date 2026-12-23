@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.spill.crate.needs as needs
+
+pub push {𝓁} : needs.push-needs {𝓁}
+push = record {
+  overflow_add-result = λ known. grind_qf;
+  returns = λ known. grind_qf;
+}
+
+pub pull {𝓁} : needs.pull-needs {𝓁}
+pull = record {
+  overflow_sub-result = λ known. grind_qf;
+  overflow_sub-result-2 = λ known. grind_qf;
+  returns = λ known. grind_qf;
+}
+
+pub cell_index {𝓁} : needs.cell_index-needs {𝓁}
+cell_index = record {
+  overflow_mul-result = λ known. grind_qf;
+  overflow_add-result = λ known. grind_qf;
+  overflow_mul-result-2 = λ known. grind_qf;
+  overflow_add-result-2 = λ known. grind_qf;
+  returns = λ known. grind_qf;
+  returns-clause-unnamed-2 = λ known. grind_qf;
+}
+
+pub cloth_index {𝓁} : needs.cloth_index-needs {𝓁}
+cloth_index = record {
+  overflow_mul-result = λ known. grind_qf;
+  overflow_add-result = λ known. grind_qf;
+  returns = λ known. grind_qf;
+  returns-clause-unnamed-2 = λ known. grind_qf;
+}
+
+pub hair_index {𝓁} : needs.hair_index-needs {𝓁}
+hair_index = record {
+  overflow_mul-result = λ known. grind_qf;
+  overflow_add-result = λ known. grind_qf;
+  overflow_add-result-2 = λ known. grind_qf;
+  returns = λ known. grind_qf;
+  returns-clause-unnamed-2 = λ known. grind_qf;
+  returns-clause-unnamed-3 = λ known. grind_qf;
+}
+
+pub remaining {𝓁} : needs.remaining-needs {𝓁}
+remaining = record {
+  overflow_sub-result = λ known. grind_qf;
+  overflow_sub-result-2 = λ known. grind_qf;
+  returns = λ known. grind_qf;
+}
+
+pub main {𝓁} : needs.main-needs {𝓁}
+main = record {
+  push-f-requires = λ known. grind_qf;
+  pull-b-requires = λ known. grind_qf;
+  cell_index-grid-requires = λ known. grind_qf;
+  cloth_index-cloth-requires = λ known. grind_qf;
+  hair_index-hair-requires = λ known. grind_qf;
+  remaining-live-requires = λ known. grind_qf;
+  overflow_add-result = λ known. grind_qf;
+  cast-result = λ known. grind_qf;
+  overflow_sub-result = λ known. grind_qf;
+  cast-result-2 = λ known. grind_qf;
+  overflow_add-result-2 = λ known. grind_qf;
+  overflow_sub-result-2 = λ known. grind_qf;
+  cast-result-3 = λ known. grind_qf;
+  overflow_add-result-3 = λ known. grind_qf;
+  overflow_sub-result-3 = λ known. grind_qf;
+  cast-result-4 = λ known. grind_qf;
+  overflow_add-result-4 = λ known. grind_qf;
+  overflow_sub-result-4 = λ known. grind_qf;
+  cast-result-5 = λ known. grind_qf;
+  overflow_add-result-5 = λ known. grind_qf;
+  returns = λ known. grind_qf;
+}

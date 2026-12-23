@@ -1,0 +1,69 @@
+#![total]
+fn push(n: i64, d: i64) -> i64
+    requires { pos 0 -ℤ pos 8388607 ≤ℤ n }
+    requires { n ≤ℤ pos 8388607 }
+    requires { pos 0 -ℤ pos 8388607 ≤ℤ d }
+    requires { d ≤ℤ pos 8388607 }
+    ensures { result ≡ n +ℤ d }
+{
+    n + d
+}
+
+fn pull(n: i64, d: i64) -> i64
+    requires { pos 0 -ℤ pos 8388607 ≤ℤ n }
+    requires { n ≤ℤ pos 8388607 }
+    requires { pos 0 -ℤ pos 8388607 ≤ℤ d }
+    requires { d ≤ℤ pos 8388607 }
+    ensures { result +ℤ (n +ℤ d) ≡ pos 0 }
+{
+    (0 - n) - d
+}
+
+fn cell_index(x: u32, y: u32, z: u32) -> u32
+    requires { x < 48 }
+    requires { y < 48 }
+    requires { z < 48 }
+    ensures { result < 110592 }
+    ensures { result ≡ x + 48 * (y + 48 * z) }
+{
+    x + (48 * (y + (48 * z)))
+}
+
+fn cloth_index(i: u32, j: u32) -> u32
+    requires { i < 37 }
+    requires { j < 29 }
+    ensures { result < 1073 }
+    ensures { result ≡ i + 37 * j }
+{
+    i + (37 * j)
+}
+
+fn hair_index(s: u32, p: u32) -> u32
+    requires { s < 12 }
+    requires { p < 41 }
+    ensures { 1073 ≤ result }
+    ensures { result < 1565 }
+    ensures { result ≡ 1073 + 41 * s + p }
+{
+    (1073 + (41 * s)) + p
+}
+
+fn remaining(e: u32, d: u32, r: u32) -> u32
+    requires { d + r ≤ e }
+    ensures { result + d + r ≡ e }
+{
+    (e - d) - r
+}
+
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    let f = push(700, 19);
+    let b = pull(700, 19);
+    let grid = cell_index(47, 47, 47);
+    let cloth = cloth_index(36, 28);
+    let hair = hair_index(11, 40);
+    let live = remaining(1300, 20, 80);
+    ((f + b) as u8) + (110591 - grid) as u8 + (1072 - cloth) as u8
+        + (1564 - hair) as u8 + (1200 - live) as u8
+}
