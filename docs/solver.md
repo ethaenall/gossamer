@@ -85,9 +85,11 @@ The standalone AnTT check admitted 24 declarations with zero rejections or holes
 
 ### Run the checks
 
-From the repo root with Git, Node, rustup and a native toolchain, run the following.
+Start in the Gossamer root with Git, Node 22.12+, rustup and a native toolchain installed.
 
 ```sh
+rustup target add wasm32-unknown-unknown
+npm ci
 npm run setup:proof
 npm run proof
 npm test
@@ -95,12 +97,32 @@ npm test
 
 Setup fetches [the pinned Open Rattle source](https://github.com/openrattleorg/rattle/tree/b6352c5a055c1876b436618c859d4ed9afc05c61/antt) and builds AnTT in `.build/` with nightly-2026-08-15. For an existing build, set `OPENRATTLE` to its checkout root and `ANTT` to the absolute checker path. The proof command also verifies that reversed reaction, grid stride 49 and missed recycling each fail their corresponding theorem.
 
-On x86-64 Linux with a built Open Rattle checkout and Bazel, the [external module](../rattle/MODULE.bazel) targets the organization's compiler. This path has not been tested on Linux.
+### Bazel on x86-64 Linux
+
+Run these commands from the Gossamer root after the proof setup above. Set `RATTLE_SOURCE` to the absolute path of a [built Open Rattle checkout](https://github.com/openrattleorg/rattle/tree/23f51cad19b15dcdd2945e4dd970b7e03238c72c/rattle#building-from-source) containing `rattle/build/rattle`. Leave `OPENRATTLE` and `ANTT` unset to keep using the pinned checker. The [external module](../rattle/MODULE.bazel) uses the compiler in `RATTLE_SOURCE`.
 
 ```sh
-cd rattle
-bazel build --override_module=rattle="$OPENRATTLE/rattle" //:spill
+export RATTLE_SOURCE=/absolute/path/to/openrattle
+(
+  cd rattle &&
+  bazel build --override_module=rattle="$RATTLE_SOURCE/rattle" //:spill &&
+  bazel-bin/spill
+)
 ```
+
+This was tested on Ubuntu 24.04 x86-64 with Open Rattle 23f51ca and Bazel 9.3.1. The build ran the contracts, theorem, typing and verdict steps for the crate and `core`. The same 45 answers in [Lib.antt](../rattle/proofs/Lib.antt) discharged the compiler's obligations, and `bazel-bin/spill` exited with zero. Removing a field from Lib.antt or adding an unknown one fails the theorem step, so the count matches the macOS driver. A cold build took about ten minutes.
+
+### Native replay on x86-64 Linux
+
+Keep `RATTLE_SOURCE` set as above and run both replays from the Gossamer root. If you have both compiler layouts, the replay scripts look for `build/rattle` before `rattle/build/rattle`. The Bazel build checks the contracted crate on Linux. `npm run contracts` uses the macOS driver.
+
+```sh
+npm run kernel
+RATTLE_TARGET=x86_64-linux node tools/native.mjs
+RATTLE_TARGET=x86_64-linux npm run native:ocean
+```
+
+With Open Rattle 23f51ca, native Rattle, native Rust and WebAssembly agreed on 1,022 emitted drops, one spill and checksum `1345620686669035751`, the same as on Apple Silicon. All 36,864 ocean cells matched after 240 ticks.
 
 ### Native replay on Apple Silicon
 
