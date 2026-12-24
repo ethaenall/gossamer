@@ -1,0 +1,37 @@
+-- Bookkeeping for the proof: a sweep that isn't finished.
+from Prim.Native.Nat use suc, zero
+from Rattle.ocean.specs use at, when
+from RattleGenerated.Prelude use
+    Bool, List, eqb, ltb, pos, ℕ, ℤ, ◌&&◌, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌||◌, ◌≡◌
+
+-- Faces go row by row, and those before row j and column m are done.
+abbrev pub before : ℕ → ℕ → ℕ → ℕ → Bool
+before j m r c = ltb r j || (eqb r j && ltb c m)
+
+abbrev pub crossed : ℕ → List ℤ → ℕ → ℕ → ℕ → ℕ → ℤ
+crossed n flux j m r c = when (before j m r c) (at flux (r * n + c))
+
+abbrev pub west_so_far : ℕ → List ℤ → ℕ → ℕ → ℕ → ℕ → ℤ
+west_so_far n east j m r zero = pos 0
+west_so_far n east j m r (suc c) = crossed n east j m r c
+
+abbrev pub north_so_far : ℕ → List ℤ → ℕ → ℕ → ℕ → ℕ → ℤ
+north_so_far n south j m zero c = pos 0
+north_so_far n south j m (suc r) c = crossed n south j m r c
+
+abbrev pub so_far : ℕ → List ℤ → List ℤ → List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℤ
+so_far n h east south j m k l r c =
+    (((at h (r * n + c) -ℤ when (ltb (c + 1) n) (crossed n east j m r c))
+        -ℤ when (ltb (r + 1) n) (crossed n south k l r c))
+      +ℤ west_so_far n east j m r c)
+      +ℤ north_so_far n south k l r c
+
+abbrev pub Reached : ℕ → List ℤ → List ℤ → List ℤ → List ℤ → ℕ → ℕ → ℕ → ℕ → Type 0
+Reached n old h east south j m k l =
+    (r c : ℕ) → r < n → c < n → at h (r * n + c) ≡ so_far n old east south j m k l r c
+
+abbrev pub EastWall : ℕ → List ℤ → List ℤ → Type 0
+EastWall n old east = (r : ℕ) → r < n → at east (r * n + (n - 1)) ≡ at old (r * n + (n - 1))
+
+abbrev pub SouthWall : ℕ → List ℤ → List ℤ → Type 0
+SouthWall n old south = (c : ℕ) → c < n → at south ((n - 1) * n + c) ≡ at old ((n - 1) * n + c)

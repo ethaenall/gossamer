@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 use std::cell::RefCell;
 include!("../.build/verification/rules.rt");
+include!("../.build/verification/sweep.rt");
 include!("sea.rt");
 thread_local! { static SEA: RefCell<Option<Sea>> = const { RefCell::new(None) }; }
 

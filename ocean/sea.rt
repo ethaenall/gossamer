@@ -69,54 +69,16 @@ impl Sea {
             let t = self.tick as f32 * dt;
             self.y = 11.0 - 0.5 * self.gravity * t * t;
             self.pressure(dx);
-            // Every interior face occurs once. The four walls have zero flux.
-            for j in 0..n {
-                let start = j * n;
-                for i in start..start + n - 1 {
-                    transfer(
-                        &self.head,
-                        &mut self.h,
-                        &mut self.east,
-                        i,
-                        i + 1,
-                        gain,
-                        keep,
-                    );
-                }
-                if j + 1 < n {
-                    for i in start..start + n {
-                        transfer(
-                            &self.head,
-                            &mut self.h,
-                            &mut self.south,
-                            i,
-                            i + n,
-                            gain,
-                            keep,
-                        );
-                    }
-                }
-            }
+            // The proved loop over all faces, from rattle/ocean/src/lib.rt.
+            sweep(
+                &self.head,
+                &mut self.h,
+                &mut self.east,
+                &mut self.south,
+                n,
+                gain,
+                keep,
+            );
         }
     }
-}
-
-// Use the same AnTT-generated signed pair as the cloth solver. Read the
-// frozen heads, then apply both sides of the transfer to the live heights.
-#[inline(always)]
-fn transfer(
-    head: &[i32],
-    h: &mut [i32],
-    flux: &mut [i32],
-    i: usize,
-    j: usize,
-    gain: f32,
-    keep: f32,
-) {
-    let slope = ((head[i] - head[j]) as f32 * gain) as i64;
-    let inertia = (flux[i] as f32 * keep) as i64;
-    let flow = i32::try_from(push(slope, inertia)).unwrap();
-    flux[i] = flow;
-    h[i] += i32::try_from(pull(slope, inertia)).unwrap();
-    h[j] += flow;
 }

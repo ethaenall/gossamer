@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.ocean.specs use water
+from Rattle.tank.crate.given use water_left-given
+from RattleGenerated.Prelude use pos, ◌≡◌
+
+abbrev pub water_left {𝓁} : water_left-given {𝓁, _}
+water_left = record {
+  loop-h = λ now. water now.h ≡ pos 0;
+}

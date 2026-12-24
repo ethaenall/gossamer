@@ -70,3 +70,34 @@ export function lower(normalForm, crate) {
   assert.equal(index, tokens.length, 'Trailing AnTT output');
   return lines.join('\n') + '\n';
 }
+
+// Take the ocean's proved sweep for the builds. Only whole contract lines and
+// imports for contracts are dropped, so every other line is the proved text.
+export function sweep(ocean, crate) {
+  const part = (text, name) => {
+    const found = text.match(new RegExp('^(?:pub )?fn ' + name + '\\([^]*?^}\\n', 'gm'));
+    assert.equal(found?.length, 1, 'Missing or duplicate Rattle function ' + name);
+    return found[0];
+  };
+  const names = [...ocean.matchAll(/\bfn\s+(\w+)/g)].map((m) => m[1]);
+  assert.deepEqual(names, ['push', 'pull', 'transfer', 'sweep'], 'Unexpected ocean functions');
+  let code = ocean;
+  for (const name of ['push', 'pull']) {
+    assert.equal(part(ocean, name), part(crate, name), 'The two crates disagree on ' + name);
+    code = code.replace(part(ocean, name), '');
+  }
+  assert.ok(code.startsWith('#![dialect(Rust)]\n'), 'The ocean must use the Rust dialect');
+  code = code
+    .slice(code.indexOf('\n') + 1)
+    .replace(/^ghost \{ from [^{}\n]+ use [^{}\n]+ \};\n/gm, '')
+    .replace(/^    (?:requires|ensures) \w+ \{ [^{}\n]+ \}\n/gm, '')
+    .replace(/^\/\/.*\n/gm, '')
+    .trim();
+  // Anything else that only the proof would read stops the build.
+  assert.doesNotMatch(
+    code,
+    /\b(?:requires|ensures|panics_only_if|invariant|ghost|unsafe|macro_rules|cfg)\b|[^\x00-\x7f]/,
+    'Unexpected text in the ocean crate',
+  );
+  return code.replace(/\n{2,}/g, '\n\n') + '\n';
+}

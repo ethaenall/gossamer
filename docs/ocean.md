@@ -2,7 +2,7 @@
 
 A sphere falls into a square ocean. Can a wave cross a million cells without creating a single unit of water?
 
-[Water solver](../ocean/sea.rt) · [Open Rattle proof](../proofs/Ocean.antt) · [Machine-readable results](ocean-scale.json)
+[Water solver](../ocean/sea.rt) · [Proved sweep](../rattle/ocean/src/lib.rt) · [Open Rattle proof](../proofs/Ocean.antt) · [Machine-readable results](ocean-scale.json)
 
 ## Run the experiment
 
@@ -14,7 +14,25 @@ The moon starts 11 units above the mean surface and falls under constant acceler
 
 Each face receives two signed integers. One comes from the height gradient and the other from the damped flow. The same AnTT-generated `push` and `pull` functions that exchange a contact impulse in Catch the Spill now move height between columns. One height unit is 1/65,536 of a scene unit. Every column covers the same area.
 
-[AnTT](../proofs/Ocean.antt) proves by induction that the net change from any list of paired transfers is zero over the integers. The WebAssembly build checks integer overflow and narrows the pair with checked conversions. Tests separately sum the actual heights. Neither the proof nor a zero sum establishes that all the right faces were visited or that wave heights are physically accurate.
+[AnTT](../proofs/Ocean.antt) proves by induction that the net change from any list of paired transfers is zero over the integers. That proof is about a list of transfers. The next one is about the loop that the browser runs.
+
+### What is proved about the sweep
+
+[`sweep`](../rattle/ocean/src/lib.rt) visits all faces once per substep. Its contract is checked by the Rattle compiler from Open Rattle, for every grid size, every starting height and every flow. If `sweep` returns:
+
+- The sum of all heights is what it was before.
+- Each cell has changed by exactly the flows through its four faces. No face is skipped or counted twice, and nothing crosses a wall.
+- The unused flow entries along the east and south walls are untouched.
+
+[The definitions](../rattle/ocean/specs/Lib.antt) behind these three lines fit on a page. `settled` is the one to read. [A small program](../rattle/tank/src/main.rt) uses the contract to prove that its tank ends with the water it started with. The compiler also checks that both inputs of every `push` and `pull` are within the bounds that their own contracts ask for. `transfer` clamps them to ±8,388,607, which is 128 units of height in one substep.
+
+The contract does not cover:
+
+- **The size of a flow.** It comes from float arithmetic. A solver that moved no water at all would meet the contract, so the replay, symmetry and wave tests still matter.
+- **Traps.** A height that overflows 32 bits stops the program. `transfer` computes both new heights before it writes either one, so the pair that trapped stays whole. Transfers from earlier in that sweep have already happened.
+- **The pressure footprint** and everything else in `sea.rt`.
+
+The build drops the contract lines from the proved file and compiles the rest for the browser and the native replay. [The script](../tools/laws.mjs) stops at anything else that it does not expect. `npm run check` does not run the Rattle compiler, so [check the contract](solver.md#bazel-on-x86-64-linux) after changing the sweep. Tests separately sum the actual heights.
 
 This is a linear wave tank with a prescribed impact, in scene units. The body does not react to the fluid. A single height per column cannot represent breaking water, rock fracture, vaporization or planetary gravity.
 

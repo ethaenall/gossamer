@@ -35,9 +35,9 @@ Follow [Build from source](README.md#build-from-source). The first setup downloa
 
 | Area | Files to start with | Check |
 | --- | --- | --- |
-| Moonfall | [Wave tank](ocean/sea.rt), [controls](ocean/moon.js), [renderer](ocean/view.js) | `npm run test:ocean` |
+| Moonfall | [Wave tank](ocean/sea.rt), [sweep](rattle/ocean/src/lib.rt), [controls](ocean/moon.js), [renderer](ocean/view.js) | `npm run test:ocean` |
 | Catch the Spill | [World](solver/world.rt), [contacts](solver/contact.rt), [inspector](src/contact.js) | `npm test` |
-| Open Rattle | [Contact](proofs/Contact.antt), [Ocean](proofs/Ocean.antt), [contracts](rattle/src/main.rt) | `npm run proof` |
+| Open Rattle | [Contact](proofs/Contact.antt), [Ocean](proofs/Ocean.antt), [contracts](rattle/src/main.rt), [ocean sweep](rattle/ocean/src/lib.rt) | `npm run proof` and [the Bazel build](docs/solver.md#bazel-on-x86-64-linux) |
 | Performance | [Scale experiment](tools/scale.mjs), [build and memory](tools/profile.mjs) | `npm run scale` or `npm run profile` |
 
 Run `npm run check` for the proofs, simulation tests and both offline builds. It also checks that AnTT rejects three deliberately broken rules. The browser tests are separate. With Chrome installed, run `npm run browser:moon` or `npm run browser` for desktop and touch emulation. For a draft created before these combined checks, follow the commands in its description.

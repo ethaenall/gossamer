@@ -1,0 +1,84 @@
+#![dialect(Rust)]
+// The ocean's sweep over all interior faces. The browser build and the native
+// replay take `transfer` and `sweep` from this file, without the contracts.
+// In this dialect an overflow or a bad index panics, so each `ensures` holds
+// if the function returns. The preconditions of `push` and `pull` always hold.
+ghost { from Rattle.ocean.specs use at, settled, water };
+ghost { from native.List use set };
+
+// The same pair as in ../../src/main.rt. The build compares the two texts.
+fn push(n: i64, d: i64) -> i64
+    requires { pos 0 -ℤ pos 8388607 ≤ℤ n }
+    requires { n ≤ℤ pos 8388607 }
+    requires { pos 0 -ℤ pos 8388607 ≤ℤ d }
+    requires { d ≤ℤ pos 8388607 }
+    ensures { result ≡ n +ℤ d }
+{
+    n + d
+}
+
+fn pull(n: i64, d: i64) -> i64
+    requires { pos 0 -ℤ pos 8388607 ≤ℤ n }
+    requires { n ≤ℤ pos 8388607 }
+    requires { pos 0 -ℤ pos 8388607 ≤ℤ d }
+    requires { d ≤ℤ pos 8388607 }
+    ensures { result +ℤ (n +ℤ d) ≡ pos 0 }
+{
+    (0 - n) - d
+}
+
+// Read the frozen heads, then move one flow between two live heights. Both new
+// heights are known before either is written, so an overflow leaves no half.
+#[inline(always)]
+fn transfer(
+    head: &[i32],
+    h: &mut [i32],
+    flux: &mut [i32],
+    i: usize,
+    j: usize,
+    gain: f32,
+    keep: f32,
+)
+    requires apart { i ≢ j }
+    ensures inside { (i < length h.old) × (j < length h.old) × (i < length flux.old) }
+    ensures flow { flux.new ≡ set flux.old i (at flux.new i) }
+    ensures heights { h.new ≡ set (set h.old i (at h.old i -ℤ at flux.new i)) j (at h.old j +ℤ at flux.new i) }
+{
+    let slope = (((head[i] - head[j]) as f32 * gain) as i64).clamp(-8388607, 8388607);
+    let inertia = ((flux[i] as f32 * keep) as i64).clamp(-8388607, 8388607);
+    let gained = i32::try_from(push(slope, inertia)).unwrap();
+    let lost = i32::try_from(pull(slope, inertia)).unwrap();
+    let from = h[i] + lost;
+    let to = h[j] + gained;
+    flux[i] = gained;
+    h[i] = from;
+    h[j] = to;
+}
+
+// Every interior face occurs once. The four walls have zero flux.
+pub fn sweep(
+    head: &[i32],
+    h: &mut [i32],
+    east: &mut [i32],
+    south: &mut [i32],
+    n: usize,
+    gain: f32,
+    keep: f32,
+)
+    ensures kept { water h.new ≡ water h.old }
+    ensures faces { (r c : ℕ) → r < n → c < n → at h.new (r * n + c) ≡ settled n h.old east.new south.new r c }
+    ensures east_wall { (r : ℕ) → r < n → at east.new (r * n + (n - 1)) ≡ at east.old (r * n + (n - 1)) }
+    ensures south_wall { (c : ℕ) → c < n → at south.new ((n - 1) * n + c) ≡ at south.old ((n - 1) * n + c) }
+{
+    for j in 0..n {
+        let start = j * n;
+        for i in start..start + n - 1 {
+            transfer(head, h, east, i, i + 1, gain, keep);
+        }
+        if j + 1 < n {
+            for i in start..start + n {
+                transfer(head, h, south, i, i + n, gain, keep);
+            }
+        }
+    }
+}

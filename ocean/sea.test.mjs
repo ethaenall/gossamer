@@ -55,3 +55,18 @@ test('a centered strike is symmetric and sends the first crest outward', async (
   s.advance(180);
   assert.deepEqual(s.field, reference);
 });
+test('an overflow stops the tank between two transfers, never halfway through one', async () => {
+  const s = await ocean(bytes);
+  s.reset(64, 0);
+  const full = 2 ** 31 - 1;
+  const cell = 32 * 64 + 31;
+  s.field[cell] = 1e8;
+  s.advance(); // Water now runs from this cell into the next one.
+  s.field.fill(0);
+  // The next cell can't take any more. Neither can the one behind it, so it stays full until then.
+  for (const i of [cell, cell + 1, cell + 1 - 64]) s.field[i] = full;
+  assert.throws(() => s.advance(), WebAssembly.RuntimeError);
+  assert.notEqual(s.field[cell], full); // Other transfers had already happened.
+  assert.equal(s.field[cell + 1], full);
+  assert.equal(s.measure().residual, 3 * full);
+});

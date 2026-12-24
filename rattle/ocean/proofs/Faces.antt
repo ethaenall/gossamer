@@ -1,0 +1,129 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, cond, eqb, false, inl, inr, length, ltb, pos, refl, true,
+    ℕ, ℤ, ◌&&◌, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.ocean.specs use at, when
+from Rattle.ocean.specs.Partway use before, crossed
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_or-set-ne, get_or-set_same, length-set, set
+from native.Nat use mul-le-mul_right
+from std.Path use ap, sym, ◌∙◌
+
+-- Two cells of a tank n wide that share an address are one cell.
+pub same_row : (n r c j m : ℕ) → c < n → m < n → r * n + c ≡ j * n + m → r ≡ j
+same_row n r c j m left right same =
+    let cases : (r < j) ⊎ ((r ≡ j) ⊎ (j < r)) = omega in elim cases [
+    | inl under ↦
+        let far : (r + 1) * n ≤ j * n = mul-le-mul_right n (omega only under) in absurd (omega only (far, left, same))
+    | inr rest ↦ elim rest [
+      | inl row ↦ row
+      | inr over ↦
+          let far : (j + 1) * n ≤ r * n = mul-le-mul_right n (omega only over) in
+          absurd (omega only (far, right, same))
+      ]
+    ]
+
+pub same_cell : (n r c j m : ℕ) → c < n → m < n → r * n + c ≡ j * n + m → (r ≡ j) × (c ≡ m)
+same_cell n r c j m left right same =
+    let row = same_row n r c j m left right same in
+    let rows : r * n ≡ j * n = ap (λ k. k * n) row in
+    (row, omega only (same, rows))
+
+abbrev pub hit : ℕ → ℕ → ℕ → ℕ → Bool
+hit j m r c = eqb r j && eqb c m
+
+pub hit_there : (j m r c : ℕ) → r ≡ j → c ≡ m → hit j m r c ≡ true
+hit_there j m r c row column = grind only (row, column, eqb-eq-true_iff r j, eqb-eq-true_iff c m)
+
+pub hit_elsewhere : (n j m r c : ℕ) → r * n + c ≢ j * n + m → hit j m r c ≡ false
+hit_elsewhere n j m r c apart = elim (same_or_not r j) [
+  | inl row ↦ elim (same_or_not c m) [
+    | inl column ↦ absurd (apart (grind_qf only (row, column)))
+    | inr differs ↦ grind only (differs, eqb-eq-false_iff c m)
+    ]
+  | inr differs ↦ grind only (differs, eqb-eq-false_iff r j)
+  ]
+
+-- Which faces are done
+
+pub done_now : (j m : ℕ) → before j (m + 1) j m ≡ true
+done_now j m = grind (eqb-eq-true_iff j j, ltb-eq-true_iff m (m + 1))
+
+pub not_yet : (j m : ℕ) → before j m j m ≡ false
+not_yet j m = grind (ltb-eq-false_iff j j, ltb-eq-false_iff m m)
+
+pub others_same : (n j m r c : ℕ) → r * n + c ≢ j * n + m → before j (m + 1) r c ≡ before j m r c
+others_same n j m r c apart = elim (same_or_not r j) [
+  | inl row ↦
+      let column : c ≢ m = λ same. apart (grind_qf only (row, same)) in
+      let cases : (c < m) ⊎ (m < c) = omega in elim cases [
+      | inl less ↦
+          let l : ltb c m ≡ true = (ltb-eq-true_iff c m).1 less in
+          let r : ltb c (m + 1) ≡ true = (ltb-eq-true_iff c (m + 1)).1 (omega only less) in
+          grind_qf only (l, r)
+      | inr more ↦
+          let l : ltb c m ≡ false = (ltb-eq-false_iff c m).1 (omega only more) in
+          let r : ltb c (m + 1) ≡ false = (ltb-eq-false_iff c (m + 1)).1 (omega only more) in
+          grind_qf only (l, r)
+      ]
+  | inr differs ↦ let e : eqb r j ≡ false = (eqb-eq-false_iff r j).1 differs in grind_qf only e
+  ]
+
+-- Taking the face at row j and column m, which carries f, adds f to what crossed there, and nowhere else.
+pub face : (n : ℕ) (flux : List ℤ) (j m r c : ℕ) (f : ℤ) → c < n → m < n → j * n + m < length flux →
+    crossed n (set flux (j * n + m) f) j (m + 1) r c ≡ crossed n flux j m r c +ℤ when (hit j m r c) f
+face n flux j m r c f left right inside = elim (same_or_not (r * n + c) (j * n + m)) [
+  | inl same ↦
+      let cell = same_cell n r c j m left right same in
+      let here = hit_there j m r c cell.0 cell.1 in
+      let old : before j m r c ≡ false = grind_qf only (cell.0, cell.1, not_yet j m) in
+      let new : before j (m + 1) r c ≡ true = grind_qf only (cell.0, cell.1, done_now j m) in
+      let value : at (set flux (j * n + m) f) (r * n + c) ≡ f =
+        ap (at (set flux (j * n + m) f)) same ∙ get_or-set_same flux (j * n + m) f (pos 0) inside in
+      grind_qf only (here, old, new, value)
+  | inr apart ↦
+      let away = hit_elsewhere n j m r c apart in
+      let same = others_same n j m r c apart in
+      let value : at (set flux (j * n + m) f) (r * n + c) ≡ at flux (r * n + c) =
+        get_or-set-ne flux (j * n + m) (r * n + c) f (pos 0) (λ e. apart (sym e)) in
+      grind_qf only (away, same, value)
+  ]
+
+-- What one transfer does to the cell at row r and column c.
+pub cell : (n : ℕ) (h : List ℤ) (r c j m k l : ℕ) (f : ℤ) → c < n → m < n → l < n →
+    j * n + m < length h → k * n + l < length h → j * n + m ≢ k * n + l →
+    at (set (set h (j * n + m) (at h (j * n + m) -ℤ f)) (k * n + l) (at h (k * n + l) +ℤ f)) (r * n + c)
+      ≡ (at h (r * n + c) -ℤ when (hit j m r c) f) +ℤ when (hit k l r c) f
+cell n h r c j m k l f column from to inside there apart =
+    let lower = set h (j * n + m) (at h (j * n + m) -ℤ f) in
+    let long : k * n + l < length lower = grind_qf only (there, length-set h (j * n + m) (at h (j * n + m) -ℤ f)) in
+    let gain = at h (k * n + l) +ℤ f in
+    elim (same_or_not (r * n + c) (k * n + l)) [
+    | inl same ↦
+        let there = same_cell n r c k l column to same in
+        let met = hit_there k l r c there.0 there.1 in
+        let missed = hit_elsewhere n j m r c (λ e. apart (sym e ∙ same)) in
+        let value : at (set lower (k * n + l) gain) (r * n + c) ≡ gain =
+          ap (at (set lower (k * n + l) gain)) same ∙ get_or-set_same lower (k * n + l) gain (pos 0) long in
+        let old : at h (r * n + c) ≡ at h (k * n + l) = ap (at h) same in
+        grind_qf only (met, missed, value, old)
+    | inr far ↦
+        let missed = hit_elsewhere n k l r c far in
+        let skip : at (set lower (k * n + l) gain) (r * n + c) ≡ at lower (r * n + c) =
+          get_or-set-ne lower (k * n + l) (r * n + c) gain (pos 0) (λ e. far (sym e)) in
+        elim (same_or_not (r * n + c) (j * n + m)) [
+        | inl same ↦
+            let here = same_cell n r c j m column from same in
+            let met = hit_there j m r c here.0 here.1 in
+            let value : at lower (r * n + c) ≡ at h (j * n + m) -ℤ f =
+              ap (at lower) same ∙ get_or-set_same h (j * n + m) (at h (j * n + m) -ℤ f) (pos 0) inside in
+            let old : at h (r * n + c) ≡ at h (j * n + m) = ap (at h) same in
+            grind_qf only (met, missed, skip, value, old)
+        | inr away ↦
+            let not_here = hit_elsewhere n j m r c away in
+            let value : at lower (r * n + c) ≡ at h (r * n + c) =
+              get_or-set-ne h (j * n + m) (r * n + c) (at h (j * n + m) -ℤ f) (pos 0) (λ e. away (sym e)) in
+            grind_qf only (not_here, missed, skip, value)
+        ]
+    ]
