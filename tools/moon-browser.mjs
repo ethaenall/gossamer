@@ -37,19 +37,42 @@ try {
     await page.goto(pathToFileURL(file).href + '?inspect');
     await page.waitForFunction(() => window.lab !== undefined);
     await shot('ready');
+    const canvas = page.locator('#sea');
+    // A key is drawn on the next frame. Slow machines can take a screenshot first.
+    // Leave out the controls: Chrome may redraw a few of their pixels differently.
+    const view = async () => {
+      await page.evaluate(() => new Promise((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(done));
+      }));
+      return canvas.screenshot({ style: 'header, footer { visibility: hidden; }' });
+    };
     if (!phone) {
-      const canvas = page.locator('#sea');
       await page.keyboard.press('Tab');
       assert.ok(await canvas.evaluate((c) => c === document.activeElement));
-      const before = await canvas.screenshot();
+      const before = await view();
       await page.keyboard.press('ArrowRight');
-      const after = await canvas.screenshot();
+      const after = await view();
       assert.ok(!before.equals(after), 'ArrowRight should orbit the paused view');
       await page.keyboard.press('ArrowLeft');
-      assert.ok(before.equals(await canvas.screenshot()), 'Left should undo the orbit');
+      assert.ok(before.equals(await view()), 'Left should undo the orbit');
       assert.equal(await page.evaluate(() => lab.sea.tick), 0);
       await page.keyboard.press('Tab');
       assert.ok(await page.locator('#check').evaluate((el) => el === document.activeElement));
+      await canvas.press('ArrowRight');
+      await canvas.press('Shift+Equal');
+      const adjusted = await view();
+      for (const [id, key, value] of [['radius', 'ArrowRight', '4.25'], ['offset', 'ArrowLeft', '-0.5']]) {
+        const slider = page.locator('#' + id);
+        const initial = await slider.inputValue();
+        await slider.press(key);
+        assert.equal(await slider.inputValue(), value);
+        // Undo the setting without sending a second, opposite key to the camera.
+        await slider.fill(initial);
+        await canvas.focus();
+        assert.ok(adjusted.equals(await view()), id + ' must leave the camera alone');
+      }
+      await canvas.press('Home');
+      assert.ok(before.equals(await view()));
     }
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     for (const size of phone ? [256] : [256, 512, 1024]) {
@@ -124,8 +147,66 @@ try {
       await page.evaluate(() => [lab.snapshot().radius, lab.snapshot().offset]),
       [4.25, -0.5],
     );
-    await page.evaluate(() => lab.advance(150));
+    await page.evaluate(() => {
+      lab.advance(0); // Draw the new moon position before the first spray step.
+      lab.advance(150);
+    });
     await shot('entry');
+
+    // Check the camera on a paused impact. Resetting the simulation cannot
+    // restore this frame, even if it happens to restore the initial view.
+    await canvas.focus();
+    const paused = await page.evaluate(() => lab.snapshot());
+    assert.equal(paused.tick, 150);
+    const original = await view();
+    await page.keyboard.press('Shift+Equal');
+    const closer = await view();
+    assert.ok(!original.equals(closer), 'Plus should zoom in');
+    await page.keyboard.press('ArrowUp');
+    assert.ok(!closer.equals(await view()), 'ArrowUp should raise the camera');
+    await page.keyboard.press('ArrowRight');
+    await shot('camera');
+    await page.keyboard.press('Home');
+    assert.ok(original.equals(await view()), 'Home should restore the impact view');
+    await shot('home');
+    await page.keyboard.press('Minus');
+    const farther = await view();
+    assert.ok(!original.equals(farther) && !closer.equals(farther), 'Minus should zoom out');
+    await page.keyboard.press('Home');
+    for (const [deltaY, reference] of [[-100, closer], [100, farther]]) {
+      await canvas.evaluate((el, deltaY) => {
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true }));
+      }, deltaY);
+      assert.ok(reference.equals(await view()), 'Match wheel direction ' + deltaY);
+      await page.keyboard.press('Home');
+    }
+    await page.keyboard.press('ArrowUp');
+    const adjusted = await view();
+    for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+      for (const key of ['+', '-', 'Home']) {
+        const allowed = await canvas.evaluate((el, [modifier, key]) =>
+          el.dispatchEvent(new KeyboardEvent('keydown', {
+            key, [modifier]: true, cancelable: true, bubbles: true,
+          })), [modifier, key]);
+        assert.ok(allowed && adjusted.equals(await view()), modifier + ' ' + key);
+      }
+    }
+    await page.keyboard.press('Home');
+    assert.deepEqual(await page.evaluate(() => lab.snapshot()), paused);
+
+    // Pressing a button takes the focus from the ocean, and the keyboard help with it.
+    // A button that moves then can miss the click.
+    const dock = () => page.locator('.dock').boundingBox();
+    for (const [width, height] of [[390, 844], [320, 640], [640, 320], [1280, 560]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction((width) => innerWidth === width, width);
+      await canvas.focus();
+      assert.ok(await page.locator('.hint span').isVisible());
+      const focused = await dock();
+      await canvas.blur();
+      assert.deepEqual(await dock(), focused, `Controls moved at ${width}×${height}`);
+    }
+    await page.setViewportSize(viewport);
     await page.evaluate(() => lab.advance(40));
     await shot('rebound');
     await press('check');

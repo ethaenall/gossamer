@@ -263,6 +263,10 @@ export function view(canvas) {
     draw,
     resize,
     step: (sea) => spray.emit(sea, n, moon.position.x),
+    home() {
+      angle = elevation = 0;
+      zoom = 1;
+    },
     rotate(dx, dy) {
       angle -= dx * 0.005;
       elevation = T.MathUtils.clamp(elevation + dy * 0.05, -5, 18);
