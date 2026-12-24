@@ -1,4 +1,4 @@
-// Usage: node tools/compare-scale.mjs BEFORE.json AFTER.json
+// Usage: node tools/compare-scale.mjs [--markdown] BEFORE.json AFTER.json
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -29,11 +29,28 @@ export function compare(before, after) {
   }));
 }
 
+function markdown(rows) {
+  const lines = [
+    '| Grid | Before p95 (ms) | After p95 (ms) | Time change |',
+    '| ---: | ---: | ---: | ---: |',
+  ];
+  for (const { grid, beforeMs, afterMs, changePercent } of rows) {
+    const rounded = changePercent.toFixed(1);
+    const change = Number(rounded) === 0 ? '0%' : (changePercent > 0 ? '+' : '') + rounded + '%';
+    lines.push(`| ${grid} | ${beforeMs.toFixed(3)} | ${afterMs.toFixed(3)} | ${change} |`);
+  }
+  return lines.join('\n');
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const paths = process.argv.slice(2);
-  if (paths.length !== 2) throw Error('Usage: node tools/compare-scale.mjs BEFORE.json AFTER.json');
+  const flag = paths.indexOf('--markdown');
+  if (flag !== -1) paths.splice(flag, 1);
+  if (paths.length !== 2 || paths.includes('--markdown'))
+    throw Error('Usage: node tools/compare-scale.mjs [--markdown] BEFORE.json AFTER.json');
   const rows = compare(...paths.map((path) => JSON.parse(readFileSync(path, 'utf8'))));
-  console.table(rows.map(({ grid, beforeMs, afterMs, changePercent }) => ({
+  if (flag !== -1) console.log(markdown(rows));
+  else console.table(rows.map(({ grid, beforeMs, afterMs, changePercent }) => ({
     grid,
     'before p95': beforeMs.toFixed(3) + ' ms',
     'after p95': afterMs.toFixed(3) + ' ms',
