@@ -338,3 +338,159 @@ footer,
     font-size: 12px;
   }
 }
+
+#sliceToggle {
+  margin-left: auto;
+  margin-right: 8px;
+  border-radius: 24px;
+  padding: 0 13px;
+}
+#sliceToggle[aria-expanded='true'] {
+  color: var(--ice);
+  border-color: currentColor;
+}
+#slicePanel {
+  position: fixed;
+  z-index: 3;
+  right: 3%;
+  top: 84px;
+  width: min(406px, 94vw);
+  max-height: calc(100dvh - 258px - env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #08191ef5;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  box-shadow: 0 16px 64px #0003;
+  padding: 16px 20px 6px;
+  font-variant-numeric: tabular-nums;
+}
+#sliceTitle {
+  font-size: 16px;
+}
+#sliceScale {
+  float: right;
+  color: #bfd2d6;
+  font-size: 12px;
+  font-weight: 400;
+}
+#sliceGraph {
+  display: block;
+  width: 100%;
+  height: 104px;
+  margin-top: 10px;
+  overflow: visible;
+}
+#sliceZero {
+  stroke: #78999f;
+  stroke-dasharray: 5 5;
+}
+#sliceTrace {
+  stroke: var(--cream);
+  stroke-width: 1.75;
+  vector-effect: non-scaling-stroke;
+}
+#crestPoint {
+  stroke: var(--ice);
+  stroke-width: 3;
+}
+#troughPoint {
+  stroke: none;
+  fill: #ffb37e;
+}
+.sliceAxis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #bfd2d6;
+}
+.sliceValues {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+  gap: 4px 8px;
+  border-block: 1px solid var(--edge);
+  padding: 9px 0;
+  margin: 9px 0;
+  font-size: 13px;
+  text-align: right;
+}
+.sliceValues strong {
+  text-align: left;
+  color: var(--ice);
+}
+.sliceValues strong:last-of-type {
+  color: #ffb37e;
+}
+#sliceRow {
+  height: 44px;
+  touch-action: pan-y;
+}
+@media (max-width: 720px) {
+  #slicePanel {
+    top: 80px;
+    right: 4%;
+    width: min(406px, 92vw);
+    max-height: calc(100dvh - 298px - env(safe-area-inset-bottom));
+    padding: 12px 16px 3px;
+  }
+  #sliceGraph {
+    height: 90px;
+  }
+  #sliceToggle span {
+    display: none;
+  }
+  #sliceToggle {
+    padding: 0;
+    width: 44px;
+  }
+}
+@media (max-width: 390px) {
+  .identity i {
+    font-size: 27px;
+  }
+  #check svg {
+    display: none;
+  }
+}
+@media (max-height: 570px) and (min-width: 481px) {
+  #slicePanel {
+    top: 58px;
+    width: min(530px, 94vw);
+    max-height: calc(100dvh - 170px);
+    padding: 8px 14px 2px;
+  }
+  #slicePanel:not([hidden]) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 18px;
+    align-items: center;
+  }
+  #sliceTitle,
+  #slicePanel label {
+    grid-column: 1/-1;
+  }
+  #sliceGraph {
+    height: 58px;
+    margin-top: 4px;
+  }
+  .sliceValues {
+    grid-column: 2;
+    grid-row: 2/4;
+  }
+  .sliceAxis {
+    grid-column: 1;
+  }
+}
+@media (max-height: 570px) and (max-width: 480px) {
+  .dock {
+    display: grid;
+  }
+  #slicePanel {
+    top: 60px;
+    max-height: calc(100dvh - 234px);
+  }
+  #sliceGraph {
+    height: 72px;
+  }
+}

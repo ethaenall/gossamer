@@ -1,4 +1,6 @@
 import { ocean } from './model.js';
+import { section } from './section.js';
+import { signed, trace } from './trace.js';
 import { view } from './view.js';
 const $ = (id) => document.getElementById(id);
 async function start() {
@@ -22,6 +24,50 @@ async function start() {
     x,
     r;
   const stop = 720;
+  const panel = $('slicePanel');
+  const row = $('sliceRow');
+  let fraction = 0.5;
+  let plottedTick = -1;
+
+  function plot() {
+    if (panel.hidden || plottedTick === sea.tick) return;
+    const line = section(sea.field, row.valueAsNumber);
+    const shape = trace(line);
+    $('sliceScale').textContent = 'Scale ±' + shape.limit.toFixed(3);
+    $('sliceTrace').setAttribute('points', shape.points);
+    for (const [key, label] of [['crest', 'sliceCrest'], ['trough', 'sliceTrough']]) {
+      const marker = $(key + 'Point');
+      marker.setAttribute('cx', shape[key].x);
+      marker.setAttribute('cy', shape[key].y);
+      $(label).textContent = shape[key].label;
+    }
+    const position = 'Row ' + line.row + ' · z ' + signed(line.z);
+    if ($('slicePosition').value !== position) {
+      $('slicePosition').value = position;
+      row.setAttribute('aria-valuetext', position);
+    }
+    plottedTick = sea.tick;
+  }
+
+  row.oninput = () => {
+    // Remember the chosen cell center, without accumulating rounding
+    // error when a smaller grid is selected and then changed back.
+    fraction = (row.valueAsNumber + 0.5) / n;
+    plottedTick = -1;
+    plot();
+  };
+  function showPanel(active) {
+    for (const [button, view] of [['sliceToggle', panel], ['check', $('panel')]]) {
+      view.hidden = view !== active;
+      $(button).setAttribute('aria-expanded', String(!view.hidden));
+    }
+  }
+  $('sliceToggle').onclick = () => {
+    showPanel(panel.hidden ? panel : null);
+    plottedTick = -1;
+    plot();
+  };
+
   for (const option of $('grid').options) option.label = option.value + '²';
   function snapshot() {
     return {
@@ -79,6 +125,10 @@ async function start() {
     for (const key of ['radius', 'offset']) $(key).previousElementSibling.value = $(key).value;
     sea.reset(n, r, x);
     scene.reset(n, r, x);
+    row.max = n - 1;
+    row.value = Math.floor(fraction * n);
+    plottedTick = -1;
+    plot();
     timing();
     rate = null;
     show();
@@ -102,6 +152,7 @@ async function start() {
   }
   function draw() {
     scene.draw(sea);
+    plot();
     dirty = false;
   }
   function frame(now) {
@@ -136,8 +187,7 @@ async function start() {
   $('run').onclick = toggle;
   $('reset').onclick = reset;
   $('check').onclick = () => {
-    $('panel').hidden = !$('panel').hidden;
-    $('check').setAttribute('aria-expanded', String(!$('panel').hidden));
+    showPanel($('panel').hidden ? $('panel') : null);
     show();
   };
   $('save').onclick = () => {
@@ -150,6 +200,12 @@ async function start() {
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   };
   window.onkeydown = (e) => {
+    if (e.key === 'Escape' && !panel.hidden) {
+      // Leave the focus alone outside the panel, so Space still plays.
+      const inside = panel.contains(document.activeElement);
+      $('sliceToggle').click();
+      if (inside) $('sliceToggle').focus();
+    }
     if (e.key === 'Escape' && !$('panel').hidden) $('check').click();
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     if (e.key.toLowerCase() === 'r') reset();

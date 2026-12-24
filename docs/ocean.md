@@ -8,6 +8,10 @@ A sphere falls into a square ocean. Can a wave cross a million cells without cre
 
 Follow [the build setup](../README.md#build-from-source) through `npm run setup:proof`. Run `npm run test:ocean` for still water, symmetry, rebound, conservation, outward motion and deterministic reset. Run `npm run scale` to write a new `.build/ocean-scale.json`. For native comparison on Apple Silicon set [RATTLE_SOURCE](solver.md#native-replay-on-apple-silicon) and run `npm run native:ocean`.
 
+Open **Section** to see one row of the tank. The dashed line marks still water. The scale follows the larger of the crest and trough magnitudes, with a minimum of one scene unit. Both labels show the leftmost cell when heights tie. Pause to hold the trace, then drag **Tank row** or use the arrow keys to sample another z coordinate. Changing the grid resets the drop and chooses the row containing your last selection.
+
+Try a radius of 4 on the 192² grid. At 1.20 seconds the middle row has a trough at x = −0.125. Set the offset to 6 and repeat to move it to x = 5.875.
+
 ## What moves
 
 The moon starts 11 units above the mean surface and falls under constant acceleration. Its intersection with the surface sets a smooth pressure footprint. Water moves between neighboring columns according to pressure and the flow retained from the previous substep. Waves propagate into the surrounding water, rebound at the center and reflect from the walls.

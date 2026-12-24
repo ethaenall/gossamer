@@ -11,10 +11,34 @@
     <canvas id="sea" aria-label="3D ocean impact. Drag to orbit, scroll to zoom."></canvas>
     <header>
       <div class="identity"><i>Gossamer</i><b>Moonfall</b></div>
+      <button id="sliceToggle" aria-label="Cross-section" aria-expanded="false"
+        aria-controls="slicePanel" title="Cross-section">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 18h20M2 11h3l4-6 6 10 3-4h4" /></svg>
+        <span>Section</span>
+      </button>
       <button id="check" aria-expanded="false" aria-controls="panel">
         <svg viewBox="0 0 24 24"><path d="M3 7h17l-4-4m5 14H4l4 4" /></svg>Open Rattle
       </button>
     </header>
+    <aside id="slicePanel" aria-labelledby="sliceTitle" hidden>
+      <h2 id="sliceTitle"><span id="sliceScale"></span>Cross-section</h2>
+      <svg id="sliceGraph" viewBox="0 0 480 160" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M240 0V160" stroke="var(--edge)" />
+        <polyline id="sliceTrace" />
+        <line id="sliceZero" x1="0" x2="480" y1="80" y2="80" />
+        <circle id="crestPoint" r="6" />
+        <circle id="troughPoint" r="4" />
+      </svg>
+      <div class="sliceAxis" aria-hidden="true"><span>−24</span><span>x = 0</span><span>+24</span></div>
+      <div class="sliceValues">
+        <strong>Crest</strong><span id="sliceCrest"></span>
+        <strong>Trough</strong><span id="sliceTrough"></span>
+      </div>
+      <label for="sliceRow">
+        Tank row <output id="slicePosition" for="sliceRow"></output>
+        <input id="sliceRow" type="range" min="0" step="1" />
+      </label>
+    </aside>
     <aside id="panel" hidden>
       <h2>Did we lose water?</h2>
       <p>
