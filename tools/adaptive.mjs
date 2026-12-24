@@ -85,6 +85,7 @@ async function compare(size, offset, expectedHash) {
   // First crossing 12 scene units to the right of the impact.
   const probe = size * (size / 2) + Math.floor(size * (0.5 + (offset + 12) / 48));
   const checks = [];
+  const activeCells = new Array(frames.at(-1));
   for (let tick = 1; tick <= frames.at(-1); tick++) {
     // Alternate who runs first. Include frame reconstruction in both clocks.
     if (tick % 2) {
@@ -96,6 +97,9 @@ async function compare(size, offset, expectedHash) {
     }
     sample(reference, probe);
     sample(trial, probe);
+    const count = trial.model.activeCells;
+    assert.ok(Number.isSafeInteger(count) && count >= 0 && count <= size * size);
+    activeCells[tick - 1] = count;
     if (frames.includes(tick))
       checks.push({
         tick,
@@ -116,7 +120,7 @@ async function compare(size, offset, expectedHash) {
     maxError: Math.max(...checks.map((x) => x.maxError)),
     arrivalDelta: test.arrival === null ? null : test.arrival - full.arrival,
   };
-  return { full, test, checks, summary };
+  return { full, test, checks, summary, activeCells };
 }
 const results = [];
 for (const args of cases) {
@@ -124,6 +128,16 @@ for (const args of cases) {
   results.push(result);
   console.table({ dense: result.full, candidate: result.test });
   console.log(result.summary);
+}
+// An optional off-center drop beyond the two scored runs.
+let extra;
+if (process.argv.includes('--extra')) {
+  extra = await compare(
+    1024,
+    -7.25,
+    '97a20399128d440dded88be55e4c00f0a39151d43ea296a584554a24d7543a6c',
+  );
+  console.log('Additional offset', extra.summary);
 }
 writeFileSync(
   '.build/adaptive.json',
@@ -137,6 +151,7 @@ writeFileSync(
       radius: 4,
       gravity: 16,
       results,
+      extra,
     },
     null,
     2,

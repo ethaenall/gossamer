@@ -1,4 +1,4 @@
-import { ocean } from './model.js';
+export { candidate } from './tiles.js';
 
 // A 2x2 block carries four times the area of a fine cell. Keep the
 // remainder in fine-cell units so a trough cannot round away water.
@@ -48,20 +48,4 @@ export function expand(out, mean, remainder) {
       out[a + 2 * n + 1] = h;
     }
   }
-}
-
-// Replace this baseline with adaptive tiles. The driver owns the output.
-// Do not keep a pointer to a frame, the reference, or a future input.
-export async function candidate(bytes, size, offset) {
-  const sea = await ocean(bytes);
-  sea.reset(size / 2, 4, offset, 16);
-  return {
-    advance(out) {
-      sea.advance();
-      expand(out, sea.field);
-    },
-    get stateBytes() {
-      return sea.bytes;
-    },
-  };
 }

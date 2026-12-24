@@ -34,3 +34,8 @@ pub fn moon() -> f32 {
 pub fn heights() -> *const i32 {
     SEA.with(|s| s.borrow().as_ref().unwrap().h.as_ptr())
 }
+
+mod adaptive {
+    use super::{push, pull};
+    include!("adaptive.rt");
+}
