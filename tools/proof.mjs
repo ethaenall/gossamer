@@ -53,7 +53,7 @@ export function generate() {
   const ok = antt(dir, check);
   if (ok.status !== 0) throw Error(ok.log);
   const summary = ok.log.match(
-    /Contact.antt: \d+ declaration\(s\) admitted, 0 rejected, 0 with holes/,
+    /Contact\.antt: 26 declaration\(s\) admitted, 0 rejected, 0 with holes$/m,
   );
   assert.ok(summary, ok.log);
   assert.match(ok.log, /Ocean.antt: 3 declaration\(s\) admitted, 0 rejected, 0 with holes/);
@@ -81,4 +81,19 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     assert.ok(fail.status === 1 && fail.log.includes(goal), fail.log);
     console.log('AnTT rejected the broken ' + goal + ' rule.');
   }
+
+  // Lose the last share. For a one-unit impulse split into thirds, both rounded shares are zero.
+  const bad = source.replace(/^last_share j a b = j - a - b$/m, 'last_share j a b = 𝟘');
+  assert.notEqual(bad, source);
+  const temp = dir + '/negative/face';
+  project(temp, bad);
+  const fail = antt(temp, check);
+  assert.equal(fail.status, 1, fail.log);
+  const refusal = fail.log
+    .split(/\r?\n(?=\S)/)
+    .find((line) => /Contact\.antt:\d+:\d+: TacticRefused: in `face_reaction`: `omega`:/.test(line));
+  assert.ok(refusal?.includes(' fails, at '), fail.log);
+  assert.doesNotMatch(refusal, /gave up|met a bound of its own/);
+  assert.match(fail.log, /Contact\.antt: 25 declaration\(s\) admitted, 1 rejected, 0 with holes$/m);
+  console.log('AnTT rejected a cloth reaction that lost the last share.');
 }
