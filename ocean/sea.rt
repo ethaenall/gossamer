@@ -69,10 +69,10 @@ impl Sea {
             let t = self.tick as f32 * dt;
             self.y = 11.0 - 0.5 * self.gravity * t * t;
             self.pressure(dx);
-            // Every interior face occurs once. The four walls have zero flux.
+            // Keep the original order within each active span.
             for j in 0..n {
                 let start = j * n;
-                for i in start..start + n - 1 {
+                for i in active_faces(&self.head, &self.east, start, start + n - 1, 1) {
                     transfer(
                         &self.head,
                         &mut self.h,
@@ -84,7 +84,7 @@ impl Sea {
                     );
                 }
                 if j + 1 < n {
-                    for i in start..start + n {
+                    for i in active_faces(&self.head, &self.south, start, start + n, n) {
                         transfer(
                             &self.head,
                             &mut self.h,
@@ -119,4 +119,29 @@ fn transfer(
     flux[i] = flow;
     h[i] += i32::try_from(pull(slope, inertia)).unwrap();
     h[j] += flow;
+}
+
+// Trim only the quiet ends. Equal frozen heads give zero slope. Stored
+// flow must also be zero or inertia can still move water on a flat face.
+#[inline(always)]
+fn active_faces(
+    head: &[i32],
+    flux: &[i32],
+    start: usize,
+    end: usize,
+    stride: usize,
+) -> std::ops::Range<usize> {
+    let left = &head[start..end];
+    let right = &head[start + stride..end + stride];
+    let flux = &flux[start..end];
+    let quiet = |i: usize| left[i] == right[i] && flux[i] == 0;
+    let mut lo = 0;
+    let mut hi = flux.len();
+    while lo < hi && quiet(lo) {
+        lo += 1;
+    }
+    while lo < hi && quiet(hi - 1) {
+        hi -= 1;
+    }
+    start + lo..start + hi
 }
