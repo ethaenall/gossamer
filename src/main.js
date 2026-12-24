@@ -1,3 +1,4 @@
+import { contactHistory } from './contact-history.js';
 import { inspector } from './contact.js';
 import { load, step, defaults } from './sim.js';
 import { summarize, mib } from './metrics.js';
@@ -20,6 +21,7 @@ async function main() {
   let motion = null;
   const graph = $('graph').getContext('2d');
   const samples = [];
+  const history = contactHistory();
   const startup = { firstSceneMs: null, firstMotionMs: null };
   function snapshot() {
     return {
@@ -32,6 +34,7 @@ async function main() {
       memoryScope: 'Solver linear memory only. Excludes browser and graphics.',
       resolution: [$('view').width, $('view').height],
       contactY: sim.contact(),
+      contactHistory: history.snapshot(),
       scene: {
         emitted: sim.w.stat(5),
         accounted: sim.w.stat(13) === sim.count,
@@ -61,6 +64,7 @@ async function main() {
     sim.reset();
     sim.settle();
     sim.tick(68);
+    history.clear();
     scene.home();
     acc = prev = 0;
     displayTime = 0;
@@ -93,6 +97,7 @@ async function main() {
     dirty = true;
   }
   function wake() {
+    if ($('inspector').open) return;
     if (paused) {
       paused = false;
       prev = 0;
@@ -109,7 +114,7 @@ async function main() {
     sync();
     show();
   }
-  inspector(sim, scene, () => paused, pause);
+  const positionImpact = inspector(sim, scene, () => paused, pause, history);
   $('pause').onclick = pause;
   $('reset').onclick = reset;
   $('pour').onclick = () => {
@@ -127,6 +132,10 @@ async function main() {
   };
   for (const name of ['tension', 'lift'])
     $(name).oninput = (e) => {
+      if ($('inspector').open) {
+        e.target.value = Math.round(input[name] * 100);
+        return;
+      }
       input[name] = +e.target.value / 100;
       wake();
     };
@@ -160,6 +169,10 @@ async function main() {
     if (e.code === 'KeyR') reset();
     if (e.code === 'KeyH') ui.hidden = !ui.hidden;
   };
+  function letGo() {
+    sim.w.grab(sim.start, 0, 0, 0);
+    motion = null;
+  }
   for (const id of ['view', 'nozzle', 'handle']) {
     const el = $(id);
     el.onpointerdown = (e) => {
@@ -179,6 +192,9 @@ async function main() {
     };
     el.onpointermove = (e) => {
       if (!motion || e.pointerId !== motion.pointer) return;
+      // Another finger can open the inspector while this pointer is captured.
+      // End the drag here, or closing would apply all the travel in between.
+      if ($('inspector').open) return letGo();
       const m = motion;
       const dx = e.clientX - m.x,
         dy = e.clientY - m.y;
@@ -205,12 +221,16 @@ async function main() {
       el.onlostpointercapture =
         (e) => {
           if (!motion || e.pointerId !== motion.pointer) return;
-          if (e.type === 'pointerup' && !motion.moved && motion.id === 'handle') {
+          if (
+            !$('inspector').open &&
+            e.type === 'pointerup' &&
+            !motion.moved &&
+            motion.id === 'handle'
+          ) {
             input.lift = input.lift > 0.5 ? 0 : 1;
             wake();
           }
-          sim.w.grab(sim.start, 0, 0, 0);
-          motion = null;
+          letGo();
         };
   }
   $('view').onwheel = (e) => {
@@ -232,6 +252,7 @@ async function main() {
   }
   function draw() {
     scene.draw(sim.read());
+    positionImpact();
     place('handle', scene.handle());
     place('nozzle', scene.spout());
     dirty = false;
@@ -265,6 +286,7 @@ async function main() {
       const t = performance.now();
       while (acc >= step) {
         sim.tick();
+        history.record(sim.w.stat(10), sim.contact());
         acc -= step;
         steps++;
       }
