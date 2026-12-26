@@ -1,0 +1,45 @@
+-- What the sweep promises. Cell (r, c) of a tank n wide is at address r * n + c,
+-- and `east` and `south` hold the flow through its east and south face.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, ltb, pos, refl, ℕ, ℤ, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-ℤ◌, ◌∷◌, ◌≡◌
+from native.List use get_or
+
+pub mod Partway
+
+abbrev pub at : List ℤ → ℕ → ℤ
+at list i = get_or list i (pos 0)
+
+abbrev pub water : List ℤ → ℤ
+water [] = pos 0
+water (x ∷ rest) = x +ℤ water rest
+
+abbrev pub when : Bool → ℤ → ℤ
+when crosses flow = cond crosses flow (pos 0)
+
+-- What crosses the faces of the cell in row r and column c. A wall lets nothing through.
+abbrev pub to_east : ℕ → List ℤ → ℕ → ℕ → ℤ
+to_east n east r c = when (ltb (c + 1) n) (at east (r * n + c))
+
+abbrev pub to_south : ℕ → List ℤ → ℕ → ℕ → ℤ
+to_south n south r c = when (ltb (r + 1) n) (at south (r * n + c))
+
+abbrev pub from_west : ℕ → List ℤ → ℕ → ℕ → ℤ
+from_west n east r zero = pos 0
+from_west n east r (suc c) = at east (r * n + c)
+
+abbrev pub from_north : ℕ → List ℤ → ℕ → ℕ → ℤ
+from_north n south zero c = pos 0
+from_north n south (suc r) c = at south (r * n + c)
+
+-- The height of a cell after the sweep: what it had, less what left, plus what came in.
+abbrev pub settled : ℕ → List ℤ → List ℤ → List ℤ → ℕ → ℕ → ℤ
+settled n h east south r c =
+    (((at h (r * n + c) -ℤ to_east n east r c) -ℤ to_south n south r c) +ℤ from_west n east r c)
+      +ℤ from_north n south r c
+
+-- A 2 by 2 tank, written out. Each cell has two faces and two walls.
+two_by_two : (a b c d ab cd e₁ e₃ ac bd s₂ s₃ : ℤ) →
+    settled 2 (a ∷ b ∷ c ∷ d ∷ []) (ab ∷ e₁ ∷ cd ∷ e₃ ∷ []) (ac ∷ bd ∷ s₂ ∷ s₃ ∷ []) 1 0
+      ≡ (((c -ℤ cd) -ℤ pos 0) +ℤ pos 0) +ℤ ac
+two_by_two a b c d ab cd e₁ e₃ ac bd s₂ s₃ = refl

@@ -6,6 +6,8 @@ Solve only the parts of the tank that need fine cells. Start with the impact cra
 
 The orange line comes from the starter, which uses half the resolution in each dimension everywhere. It gets the water total right and misses the shape. The plot shows the 64 middle cells along row 256 on a 512² grid at tick 180. At the sample just right of center the two heights differ by 0.35 scene units.
 
+The current benchmark compares tiles to the full contracted sweep. The recorded runs below used the original dense sweep. Both must match the frozen reference hashes. The interactive demo runs the spray solver.
+
 ## Run it
 
 After [setup](../README.md#build-from-source), run

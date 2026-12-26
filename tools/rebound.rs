@@ -2,6 +2,7 @@
 // moving on to the next one. All energies are divided by the body's weight.
 #![allow(dead_code)]
 include!("../.build/verification/rules.rt");
+include!("../.build/verification/sweep.rt");
 include!("../ocean/sea.rt");
 
 fn squared(field: &[i32]) -> f64 {

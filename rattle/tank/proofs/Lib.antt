@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.ocean.specs use at, water
+from Rattle.tank.crate.needs use water_left-returns-goal
+from RattleGenerated.Prelude use List, Some, [], length, pos, ℕ, ℤ, ◌+◌, ◌+ℤ◌, ◌∷◌, ◌≡◌
+from RattleIntegers.Integer use negative_part, positive_part
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers
+from native.List use get_elem?
+from std.Path use sym, ◌∙◌
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+
+plus : (a b : ℤ) → positive_part (a +ℤ b) + negative_part a + negative_part b
+    ≡ negative_part (a +ℤ b) + positive_part a + positive_part b
+plus a b = omega integers
+
+-- The sum in the code goes from the left, and `water` goes from the right.
+four : (a b c d : ℤ) → ((a +ℤ b) +ℤ c) +ℤ d ≡ a +ℤ (b +ℤ (c +ℤ (d +ℤ pos 0)))
+four a b c d = eq_of_parts _ _ (omega only (plus a b, plus (a +ℤ b) c, plus ((a +ℤ b) +ℤ c) d, plus d (pos 0),
+    plus c (d +ℤ pos 0), plus b (c +ℤ (d +ℤ pos 0)), plus a (b +ℤ (c +ℤ (d +ℤ pos 0)))))
+
+four_cells : (h : List ℤ) (a b c d : ℤ) → length h ≡ 4 → get_elem? h 0 ≡ Some a → get_elem? h 1 ≡ Some b →
+    get_elem? h 2 ≡ Some c → get_elem? h 3 ≡ Some d → ((a +ℤ b) +ℤ c) +ℤ d ≡ water h
+four_cells [] a b c d long _ _ _ _ = absurd (omega only long)
+four_cells (_ ∷ []) a b c d long _ _ _ _ = absurd (omega only long)
+four_cells (_ ∷ _ ∷ []) a b c d long _ _ _ _ = absurd (omega only long)
+four_cells (_ ∷ _ ∷ _ ∷ []) a b c d long _ _ _ _ = absurd (omega only long)
+four_cells (w ∷ x ∷ y ∷ z ∷ []) a b c d long one two three last = grind_qf only (one, two, three, last, four w x y z)
+four_cells (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) a b c d long _ _ _ _ = absurd (omega only long)
+
+pub water_left-returns {𝓁} : water_left-returns-goal {𝓁}
+water_left-returns known =
+    four_cells known.loop-h.h _ _ _ _ known.ranges-loop-h.h-length known.element-h.is known.element-h-2.is
+      known.element-h-3.is known.element-h-4.is ∙ known.loop-h.invariant

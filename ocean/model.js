@@ -1,6 +1,7 @@
 export const sprayCapacity = 8000;
 
-export async function ocean(bytes, { spray = false } = {}) {
+export async function ocean(bytes, { spray = false, reference = false } = {}) {
+  if (reference && spray) throw RangeError('The reference sweep requires a closed surface');
   const {
     instance: { exports: w },
   } = await WebAssembly.instantiate(bytes);
@@ -32,12 +33,12 @@ export async function ocean(bytes, { spray = false } = {}) {
       if (!Number.isInteger(size) || size < 64 || size > 1024) {
         throw RangeError('Unsupported ocean setup');
       }
-      if (spray && density !== undefined) throw RangeError('Floating bodies require a closed surface');
-      const ok = spray
-        ? w.init_spray(size, radius, x, gravity, sprayCapacity)
-        : density === undefined
-          ? w.init(size, radius, x, gravity)
-          : w.init_floating(size, radius, x, gravity, density);
+      if ((spray || reference) && density !== undefined) throw RangeError('Floating bodies require the standard solver');
+      let ok;
+      if (spray) ok = w.init_spray(size, radius, x, gravity, sprayCapacity);
+      else if (reference) ok = w.init_reference(size, radius, x, gravity);
+      else if (density !== undefined) ok = w.init_floating(size, radius, x, gravity, density);
+      else ok = w.init(size, radius, x, gravity);
       if (!ok) throw RangeError('Unsupported ocean setup');
       n = size;
       field = new Int32Array(w.memory.buffer, w.heights(), n * n);

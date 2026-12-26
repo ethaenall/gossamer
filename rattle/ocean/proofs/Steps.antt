@@ -1,0 +1,269 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, cond, eqb, false, inl, inr, length, ltb, pos, refl, true,
+    ℕ, ℤ, ◌&&◌, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.ocean.crate.proofs.Faces use cell, face, hit, others_same, same_cell
+from Rattle.ocean.specs use at, when
+from Rattle.ocean.specs.Partway use
+    EastWall, Reached, SouthWall, before, crossed, north_so_far, so_far, west_so_far
+from RattleIntegers.Integer use negative_part, positive_part
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_or-set-ne, set
+from std.Path use ap, sym, ◌∙◌
+
+pub gated : (gate here : Bool) (new old f : ℤ) → (here ≡ true → gate ≡ true) → new ≡ old +ℤ when here f →
+    when gate new ≡ when gate old +ℤ when here f
+gated true here new old f opens is = is
+gated false true new old f opens is = grind_qf only (opens refl)
+gated false false new old f opens is = grind_qf
+
+pub hit_is : (j m r c : ℕ) → hit j m r c ≡ true → (r ≡ j) × (c ≡ m)
+hit_is j m r c met = grind (met, eqb-eq-true_iff r j, eqb-eq-true_iff c m)
+
+pub shifted : (a b : ℕ) → eqb (suc a) (b + 1) ≡ eqb a b
+shifted a b = elim (same_or_not a b) [
+  | inl same ↦ (eqb-eq-true_iff (suc a) (b + 1)).1 (omega only same) ∙ sym ((eqb-eq-true_iff a b).1 same)
+  | inr differs ↦ (eqb-eq-false_iff (suc a) (b + 1)).1 (omega only differs) ∙ sym ((eqb-eq-false_iff a b).1 differs)
+  ]
+
+pub never : (b : ℕ) → eqb zero (b + 1) ≡ false
+never b = (eqb-eq-false_iff zero (b + 1)).1 omega
+
+-- The face on a cell's west side is its neighbour's own face, and so for the north side.
+pub west_face : (n : ℕ) (east : List ℤ) (j m r c : ℕ) (f : ℤ) → c < n → m < n → j * n + m < length east →
+    west_so_far n (set east (j * n + m) f) j (m + 1) r c ≡ west_so_far n east j m r c +ℤ when (hit j (m + 1) r c) f
+west_face n east j m r zero f left right inside = grind_qf only (never m)
+west_face n east j m r (suc c) f left right inside =
+    let less : c < n = omega only left in grind_qf only (face n east j m r c f less right inside, shifted c m)
+
+pub north_face : (n : ℕ) (south : List ℤ) (j m r c : ℕ) (f : ℤ) → c < n → m < n → j * n + m < length south →
+    north_so_far n (set south (j * n + m) f) j (m + 1) r c
+      ≡ north_so_far n south j m r c +ℤ when (hit (j + 1) m r c) f
+north_face n south j m zero c f left right inside = grind_qf only (never j)
+north_face n south j m (suc r) c f left right inside =
+    grind_qf only (face n south j m r c f left right inside, shifted r j)
+
+-- A sum and a difference by their parts. Nothing is subtracted here, so many of them make one linear problem.
+pub plus : (a b : ℤ) → positive_part (a +ℤ b) + negative_part a + negative_part b
+    ≡ negative_part (a +ℤ b) + positive_part a + positive_part b
+plus a b = omega integers
+
+pub minus : (a b : ℤ) → positive_part (a -ℤ b) + negative_part a + positive_part b
+    ≡ negative_part (a -ℤ b) + positive_part a + negative_part b
+minus a b = omega integers
+
+-- What a cell loses and gains in one transfer goes to one term each of its sum.
+pub east_sum : (now h a own south_face west north own_new west_new lost gained : ℤ) →
+    now ≡ (h -ℤ lost) +ℤ gained → h ≡ (((a -ℤ own) -ℤ south_face) +ℤ west) +ℤ north →
+    own_new ≡ own +ℤ lost → west_new ≡ west +ℤ gained →
+    now ≡ (((a -ℤ own_new) -ℤ south_face) +ℤ west_new) +ℤ north
+east_sum now h a own south_face west north own_new west_new lost gained one two three four =
+    let terms : ((((a -ℤ own) -ℤ south_face) +ℤ west) +ℤ north -ℤ lost) +ℤ gained
+        ≡ (((a -ℤ (own +ℤ lost)) -ℤ south_face) +ℤ (west +ℤ gained)) +ℤ north =
+      eq_of_parts _ _ (omega only (
+        minus a own, minus (a -ℤ own) south_face, plus ((a -ℤ own) -ℤ south_face) west,
+        plus (((a -ℤ own) -ℤ south_face) +ℤ west) north, minus ((((a -ℤ own) -ℤ south_face) +ℤ west) +ℤ north) lost,
+        plus ((((a -ℤ own) -ℤ south_face) +ℤ west) +ℤ north -ℤ lost) gained,
+        plus own lost, plus west gained, minus a (own +ℤ lost), minus (a -ℤ (own +ℤ lost)) south_face,
+        plus ((a -ℤ (own +ℤ lost)) -ℤ south_face) (west +ℤ gained),
+        plus (((a -ℤ (own +ℤ lost)) -ℤ south_face) +ℤ (west +ℤ gained)) north)) in
+    one ∙ ap (λ z. (z -ℤ lost) +ℤ gained) two ∙ terms
+      ∙ sym (λ i. (((a -ℤ three i) -ℤ south_face) +ℤ four i) +ℤ north)
+
+pub south_sum : (now h a east_face own west north own_new north_new lost gained : ℤ) →
+    now ≡ (h -ℤ lost) +ℤ gained → h ≡ (((a -ℤ east_face) -ℤ own) +ℤ west) +ℤ north →
+    own_new ≡ own +ℤ lost → north_new ≡ north +ℤ gained →
+    now ≡ (((a -ℤ east_face) -ℤ own_new) +ℤ west) +ℤ north_new
+south_sum now h a east_face own west north own_new north_new lost gained one two three four =
+    let terms : ((((a -ℤ east_face) -ℤ own) +ℤ west) +ℤ north -ℤ lost) +ℤ gained
+        ≡ (((a -ℤ east_face) -ℤ (own +ℤ lost)) +ℤ west) +ℤ (north +ℤ gained) =
+      eq_of_parts _ _ (omega only (
+        minus a east_face, minus (a -ℤ east_face) own, plus ((a -ℤ east_face) -ℤ own) west,
+        plus (((a -ℤ east_face) -ℤ own) +ℤ west) north, minus ((((a -ℤ east_face) -ℤ own) +ℤ west) +ℤ north) lost,
+        plus ((((a -ℤ east_face) -ℤ own) +ℤ west) +ℤ north -ℤ lost) gained,
+        plus own lost, plus north gained, minus (a -ℤ east_face) (own +ℤ lost),
+        plus ((a -ℤ east_face) -ℤ (own +ℤ lost)) west,
+        plus (((a -ℤ east_face) -ℤ (own +ℤ lost)) +ℤ west) (north +ℤ gained))) in
+    one ∙ ap (λ z. (z -ℤ lost) +ℤ gained) two ∙ terms
+      ∙ sym (λ i. (((a -ℤ east_face) -ℤ three i) +ℤ west) +ℤ four i)
+
+pub east_step : (n : ℕ) (old h east south : List ℤ) (j m k l : ℕ) (f : ℤ) → m + 1 < n →
+    j * n + (m + 1) < length h → j * n + m < length east → Reached n old h east south j m k l →
+    Reached n old (set (set h (j * n + m) (at h (j * n + m) -ℤ f)) (j * n + (m + 1)) (at h (j * n + (m + 1)) +ℤ f))
+      (set east (j * n + m) f) south j (m + 1) k l
+east_step n old h east south j m k l f within inside long so r c row column =
+    let left : m < n = omega only within in
+    let near : j * n + m < length h = omega only inside in
+    let apart : j * n + m ≢ j * n + (m + 1) = omega in
+    let now = cell n h r c j m j (m + 1) f column left within near inside apart in
+    let own = gated (ltb (c + 1) n) (hit j m r c) _ _ f
+      (λ met. (ltb-eq-true_iff (c + 1) n).1 (omega only ((hit_is j m r c met).1, within)))
+      (face n east j m r c f column left long) in
+    let other = west_face n east j m r c f column left long in
+    east_sum _ (at h (r * n + c)) (at old (r * n + c)) (when (ltb (c + 1) n) (crossed n east j m r c))
+      (when (ltb (r + 1) n) (crossed n south k l r c)) (west_so_far n east j m r c) (north_so_far n south k l r c) _ _
+      (when (hit j m r c) f) (when (hit j (m + 1) r c) f) now (so r c row column) own other
+
+pub south_step : (n : ℕ) (old h east south : List ℤ) (j m k l : ℕ) (f : ℤ) → k + 1 < n → l < n →
+    (k + 1) * n + l < length h → k * n + l < length south → Reached n old h east south j m k l →
+    Reached n old (set (set h (k * n + l) (at h (k * n + l) -ℤ f)) ((k + 1) * n + l) (at h ((k + 1) * n + l) +ℤ f))
+      east (set south (k * n + l) f) j m k (l + 1)
+south_step n old h east south j m k l f within narrow inside long so r c row column =
+    let rows : (k + 1) * n ≡ k * n + n = grind_qf in
+    let near : k * n + l < length h = omega only (rows, inside) in
+    let apart : k * n + l ≢ (k + 1) * n + l = omega only (rows, narrow) in
+    let now = cell n h r c k l (k + 1) l f column narrow narrow near inside apart in
+    let own = gated (ltb (r + 1) n) (hit k l r c) _ _ f
+      (λ met. (ltb-eq-true_iff (r + 1) n).1 (omega only ((hit_is k l r c met).0, within)))
+      (face n south k l r c f column narrow long) in
+    let other = north_face n south k l r c f column narrow long in
+    south_sum _ (at h (r * n + c)) (at old (r * n + c)) (when (ltb (c + 1) n) (crossed n east j m r c))
+      (when (ltb (r + 1) n) (crossed n south k l r c)) (west_so_far n east j m r c) (north_so_far n south k l r c) _ _
+      (when (hit k l r c) f) (when (hit (k + 1) l r c) f) now (so r c row column) own other
+
+-- Handing a finished row over to the next
+
+pub same_when : (gate : Bool) (a b : ℤ) → (gate ≡ true → a ≡ b) → when gate a ≡ when gate b
+same_when true a b same = same refl
+same_when false a b same = refl
+
+pub before_row : (n j m r c : ℕ) → c < m → before j m r c ≡ before (j + 1) 0 r c
+before_row n j m r c done =
+    let l : ltb c m ≡ true = (ltb-eq-true_iff c m).1 done in
+    let z : ltb c 0 ≡ false = (ltb-eq-false_iff c 0).1 omega in
+    let cases : (r < j) ⊎ ((r ≡ j) ⊎ (j < r)) = omega in elim cases [
+    | inl under ↦
+        let a : ltb r j ≡ true = (ltb-eq-true_iff r j).1 under in
+        let b : ltb r (j + 1) ≡ true = (ltb-eq-true_iff r (j + 1)).1 (omega only under) in
+        grind_qf only (a, b)
+    | inr rest ↦ elim rest [
+      | inl row ↦
+          let a : eqb r j ≡ true = (eqb-eq-true_iff r j).1 row in
+          let b : ltb r (j + 1) ≡ true = (ltb-eq-true_iff r (j + 1)).1 (omega only row) in
+          grind_qf only (a, b, l)
+      | inr over ↦
+          let a : ltb r j ≡ false = (ltb-eq-false_iff r j).1 (omega only over) in
+          let b : eqb r j ≡ false = (eqb-eq-false_iff r j).1 (omega only over) in
+          let d : ltb r (j + 1) ≡ false = (ltb-eq-false_iff r (j + 1)).1 (omega only over) in
+          grind_qf only (a, b, d, l, z)
+      ]
+    ]
+
+pub before_last : (j m r c : ℕ) → r < j → before j m r c ≡ before (j + 1) 0 r c
+before_last j m r c under =
+    let a : ltb r j ≡ true = (ltb-eq-true_iff r j).1 under in
+    let b : ltb r (j + 1) ≡ true = (ltb-eq-true_iff r (j + 1)).1 (omega only under) in
+    grind_qf only (a, b)
+
+pub crossed_same : (n : ℕ) (flux : List ℤ) (j m k l r c : ℕ) → before j m r c ≡ before k l r c →
+    crossed n flux j m r c ≡ crossed n flux k l r c
+crossed_same n flux j m k l r c same = ap (λ b. when b (at flux (r * n + c))) same
+
+pub west_over : (n : ℕ) (east : List ℤ) (j r c : ℕ) → c < n →
+    west_so_far n east j (n - 1) r c ≡ west_so_far n east (j + 1) 0 r c
+west_over n east j r zero left = refl
+west_over n east j r (suc c) left =
+    crossed_same n east j (n - 1) (j + 1) 0 r c (before_row n j (n - 1) r c (omega only left))
+
+pub east_over : (n : ℕ) (old h east south : List ℤ) (j k l : ℕ) →
+    Reached n old h east south j (n - 1) k l → Reached n old h east south (j + 1) 0 k l
+east_over n old h east south j k l so r c row column =
+    let own = same_when (ltb (c + 1) n) (crossed n east j (n - 1) r c) (crossed n east (j + 1) 0 r c)
+      (λ met. crossed_same n east j (n - 1) (j + 1) 0 r c
+        (before_row n j (n - 1) r c (omega only ((ltb-eq-true_iff (c + 1) n).0 met)))) in
+    grind_qf only (so r c row column, own, west_over n east j r c column)
+
+pub north_over : (n : ℕ) (south : List ℤ) (j r c : ℕ) → c < n →
+    north_so_far n south j n r c ≡ north_so_far n south (j + 1) 0 r c
+north_over n south j zero c left = refl
+north_over n south j (suc r) c left = crossed_same n south j n (j + 1) 0 r c (before_row n j n r c left)
+
+pub south_over : (n : ℕ) (old h east south : List ℤ) (j k l : ℕ) →
+    Reached n old h east south j l k n → Reached n old h east south j l (k + 1) 0
+south_over n old h east south j k l so r c row column =
+    let own = crossed_same n south k n (k + 1) 0 r c (before_row n k n r c column) in
+    grind_qf only (so r c row column, own, north_over n south k r c column)
+
+-- The last row has no south faces to do.
+pub north_last : (n : ℕ) (south : List ℤ) (j r c : ℕ) → n ≤ j + 1 → r < n →
+    north_so_far n south j 0 r c ≡ north_so_far n south (j + 1) 0 r c
+north_last n south j zero c last row = refl
+north_last n south j (suc r) c last row =
+    crossed_same n south j 0 (j + 1) 0 r c (before_last j 0 r c (omega only (last, row)))
+
+pub south_last : (n : ℕ) (old h east south : List ℤ) (j l k : ℕ) → n ≤ k + 1 →
+    Reached n old h east south j l k 0 → Reached n old h east south j l (k + 1) 0
+south_last n old h east south j l k last so r c row column =
+    let own = same_when (ltb (r + 1) n) (crossed n south k 0 r c) (crossed n south (k + 1) 0 r c)
+      (λ met. crossed_same n south k 0 (k + 1) 0 r c
+        (before_last k 0 r c (omega only (last, (ltb-eq-true_iff (r + 1) n).0 met)))) in
+    grind_qf only (so r c row column, own, north_last n south k r c last row)
+
+-- Walls
+
+pub east_wall_kept : (n : ℕ) (old east : List ℤ) (j m : ℕ) (f : ℤ) → m + 1 < n →
+    EastWall n old east → EastWall n old (set east (j * n + m) f)
+east_wall_kept n old east j m f within so r row =
+    let apart : j * n + m ≢ r * n + (n - 1) = λ same.
+      absurd (omega only (within, (same_cell n j m r (n - 1) (omega only within) (omega only within) same).1)) in
+    get_or-set-ne east (j * n + m) (r * n + (n - 1)) f (pos 0) apart ∙ so r row
+
+pub south_wall_kept : (n : ℕ) (old south : List ℤ) (j m : ℕ) (f : ℤ) → j + 1 < n → m < n →
+    SouthWall n old south → SouthWall n old (set south (j * n + m) f)
+south_wall_kept n old south j m f within narrow so c column =
+    let apart : j * n + m ≢ (n - 1) * n + c = λ same.
+      absurd (omega only (within, (same_cell n j m (n - 1) c narrow column same).0)) in
+    get_or-set-ne south (j * n + m) ((n - 1) * n + c) f (pos 0) apart ∙ so c column
+
+-- The same steps, in the words of the two loops: `i` is an address, and `start` is the row's first.
+
+pub east_move : (n : ℕ) (old h east south h_new east_new : List ℤ) (j i start next k l : ℕ) →
+    start ≡ j * n → start ≤ i → i + 1 < start + n → next ≡ i + 1 → i + 1 < length h → i < length east →
+    east_new ≡ set east i (at east_new i) →
+    h_new ≡ set (set h i (at h i -ℤ at east_new i)) (i + 1) (at h (i + 1) +ℤ at east_new i) →
+    Reached n old h east south j (i - start) k l → Reached n old h_new east_new south j (next - start) k l
+east_move n old h east south h_new east_new j i start next k l row_start low high after inside long flow heights so
+    r c row column =
+    let m = i - start in
+    let f = at east_new i in
+    let one : i ≡ j * n + m = omega only (row_start, low) in
+    let two : i + 1 ≡ j * n + (m + 1) = omega only (row_start, low) in
+    let three : next - start ≡ m + 1 = omega only (after, low) in
+    let step = east_step n old h east south j m k l f (omega only (low, high)) (omega only (two, inside))
+      (omega only (one, long)) so r c row column in
+    grind_qf only (step, one, two, three, flow, heights)
+
+pub south_move : (n : ℕ) (old h east south h_new south_new : List ℤ) (j m k i start next : ℕ) →
+    start ≡ k * n → start ≤ i → i < start + n → k + 1 < n → next ≡ i + 1 → i + n < length h → i < length south →
+    south_new ≡ set south i (at south_new i) →
+    h_new ≡ set (set h i (at h i -ℤ at south_new i)) (i + n) (at h (i + n) +ℤ at south_new i) →
+    Reached n old h east south j m k (i - start) → Reached n old h_new east south_new j m k (next - start)
+south_move n old h east south h_new south_new j m k i start next row_start low high within after inside long flow
+    heights so r c row column =
+    let l = i - start in
+    let f = at south_new i in
+    let rows : (k + 1) * n ≡ k * n + n = grind_qf in
+    let one : i ≡ k * n + l = omega only (row_start, low) in
+    let two : i + n ≡ (k + 1) * n + l = omega only (row_start, low, rows) in
+    let three : next - start ≡ l + 1 = omega only (after, low) in
+    let step = south_step n old h east south j m k l f within (omega only (low, high)) (omega only (two, inside))
+      (omega only (one, long)) so r c row column in
+    grind_qf only (step, one, two, three, flow, heights)
+
+pub east_wall_move : (n : ℕ) (old east east_new : List ℤ) (j i start : ℕ) →
+    start ≡ j * n → start ≤ i → i + 1 < start + n → east_new ≡ set east i (at east_new i) →
+    EastWall n old east → EastWall n old east_new
+east_wall_move n old east east_new j i start row_start low high flow so r row =
+    let one : i ≡ j * n + (i - start) = omega only (row_start, low) in
+    let step = east_wall_kept n old east j (i - start) (at east_new i) (omega only (low, high)) so r row in
+    grind_qf only (step, one, flow)
+
+pub south_wall_move : (n : ℕ) (old south south_new : List ℤ) (j i start : ℕ) →
+    start ≡ j * n → start ≤ i → i < start + n → j + 1 < n → south_new ≡ set south i (at south_new i) →
+    SouthWall n old south → SouthWall n old south_new
+south_wall_move n old south south_new j i start row_start low high within flow so c column =
+    let one : i ≡ j * n + (i - start) = omega only (row_start, low) in
+    let step = south_wall_kept n old south j (i - start) (at south_new i) within (omega only (low, high)) so c column in
+    grind_qf only (step, one, flow)

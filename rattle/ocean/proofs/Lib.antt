@@ -1,0 +1,163 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Some, [], length, pos, refl, ℕ, ℤ, inl, inr, ◌%◌, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌≤◌, ◌⊎◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.ocean.crate.needs use
+    sweep-loop-i-preserved-goal, sweep-loop-i-then-add-n-preserved-goal, sweep-loop-j-preserved-goal,
+    transfer-returns-clause-flow-goal, transfer-returns-clause-heights-goal
+from Rattle.ocean.crate.proofs.Steps use
+    east_move, east_over, east_wall_move, south_last, south_move, south_over, south_wall_move
+from Rattle.ocean.specs use at, water
+from Rattle.ocean.specs.Partway use EastWall, Reached, SouthWall
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length-set, set
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, subst⁻¹, sym, ◌∙◌
+
+pub mod Faces
+pub mod Steps
+
+-- Reading and writing one cell
+
+pub read : (list : List ℤ) (i : ℕ) (v : ℤ) → get_elem? list i ≡ Some v → at list i ≡ v
+read list i v is = grind_qf only (is, get_elem?-eq-get_or list (pos 0) (at_bound list i is))
+
+pub written : (old new : List ℤ) (i : ℕ) (v : ℤ) → i < length old → new ≡ set old i v → at new i ≡ v
+written old new i v below is = ap (λ list. at list i) is ∙ get_or-set_same old i v (pos 0) below
+
+pub water-set : (list : List ℤ) (i : ℕ) (v : ℤ) → i < length list →
+    water (set list i v) ≡ (water list -ℤ at list i) +ℤ v
+water-set [] i v below = absurd omega
+water-set (x ∷ rest) zero v below = grind_qf
+water-set (x ∷ rest) (suc i) v below =
+    let less : i < length rest = omega in grind (water-set rest i v less)
+
+-- What one cell loses and another gains leaves the water alone.
+pub pair-kept : (old : List ℤ) (i j : ℕ) (f : ℤ) → i < length old → j < length old → i ≢ j →
+    water (set (set old i (at old i -ℤ f)) j (at old j +ℤ f)) ≡ water old
+pair-kept old i j f from to apart =
+    let lower = set old i (at old i -ℤ f) in
+    let inside : j < length lower = grind_qf only (to, length-set old i (at old i -ℤ f)) in
+    let first = water-set old i (at old i -ℤ f) from in
+    let second = water-set lower j (at old j +ℤ f) inside in
+    let other = get_or-set-ne old i j (at old i -ℤ f) (pos 0) apart in
+    grind_qf only (first, second, other)
+
+pub ruleset default_tactic = (auto, with_elements, with_lists)
+
+pub transfer-returns-clause-flow {𝓁} : transfer-returns-clause-flow-goal {𝓁}
+transfer-returns-clause-flow known =
+    let below = known.check_bound-3.ensures.value in
+    known.end-flux ∙ ap (set known.args.flux.old known.args.i)
+      (sym (written known.args.flux.old known.args.flux.new known.args.i _ below known.end-flux))
+
+pub transfer-returns-clause-heights {𝓁} : transfer-returns-clause-heights-goal {𝓁}
+transfer-returns-clause-heights known =
+    let below = known.check_bound-3.ensures.value in
+    let flow = written known.args.flux.old known.args.flux.new known.args.i _ below known.end-flux in
+    let gained : known.unwrap-gained.result ≡ known.push.result =
+      grind (known.try_from.ensures.value, known.unwrap-gained.ensures.value) in
+    let lost : known.unwrap-lost.result ≡ known.pull.result =
+      grind (known.try_from-2.ensures.value, known.unwrap-lost.ensures.value) in
+    let one = read known.args.h.old known.args.i _ known.element-h.is in
+    let other = read known.args.h.old known.args.j _ known.element-h-2.is in
+    let from : known.from.result ≡ at known.args.h.old known.args.i -ℤ at known.args.flux.new known.args.i =
+      grind_qf only (known.from.is, one, flow, gained, lost, known.push.ensures.value, known.pull.ensures.value) in
+    let to : known.to.result ≡ at known.args.h.old known.args.j +ℤ at known.args.flux.new known.args.i =
+      grind_qf only (known.to.is, other, flow, gained) in
+    grind_qf only (known.end-h, from, to)
+
+pub sweep-loop-i-preserved {𝓁} : sweep-loop-i-preserved-goal {𝓁}
+sweep-loop-i-preserved known =
+    let n = known.args.n in
+    let i = known.loop-i.i in
+    let (sum, reached, east_wall, south_wall) = known.loop-i.invariant in
+    let (from, to, here) = known.transfer.ensures.inside in
+    let flow = known.transfer.ensures.flow in
+    let heights = known.transfer.ensures.heights in
+    let low = known.loop-i.is-between.0 in
+    let high : i + 1 < known.start.result + n = omega only known.loop-i-test.is in
+    let next = mod-eq_of_lt known.add-2.passed in
+    let apart : i ≢ i + 1 = omega in
+    ( ap water heights ∙ pair-kept known.loop-i.h i (i + 1) (at known.borrow-transfer-2.new i) from to apart ∙ sum
+    , east_move n _ known.loop-i.h known.loop-i.east known.loop-j.south _ _ known.loop-j.j i known.start.result _ _ _
+        known.start.is low high next to here flow heights reached
+    , east_wall_move n _ known.loop-i.east _ known.loop-j.j i known.start.result known.start.is low high flow east_wall
+    , south_wall)
+
+pub sweep-loop-i-then-add-n-preserved {𝓁} : sweep-loop-i-then-add-n-preserved-goal {𝓁}
+sweep-loop-i-then-add-n-preserved known =
+    let n = known.args.n in
+    let i = known.loop-i-then-add-n.i in
+    let (sum, reached, east_wall, south_wall) = known.loop-i-then-add-n.invariant in
+    let (from, to, here) = known.transfer-then-add-n.ensures.inside in
+    let flow = known.transfer-then-add-n.ensures.flow in
+    let heights = known.transfer-then-add-n.ensures.heights in
+    let low = known.loop-i-then-add-n.is-between.0 in
+    let high = known.loop-i-then-add-n-test.is in
+    let within = known.if-add-n.is in
+    let next : (i + 1) % _ ≡ i + 1 = mod-eq_of_lt (omega only (known.add-then-add-n-2.passed, within)) in
+    let apart : i ≢ i + n = omega only within in
+    ( ap water heights
+        ∙ pair-kept known.loop-i-then-add-n.h i (i + n) (at known.borrow-transfer-then-add-n-2.new i) from to apart ∙ sum
+    , south_move n _ known.loop-i-then-add-n.h known.loop-i.east known.loop-i-then-add-n.south _ _ _ _ known.loop-j.j i
+        known.start.result _ known.start.is low high within next to here flow heights reached
+    , east_wall
+    , south_wall_move n _ known.loop-i-then-add-n.south _ known.loop-j.j i known.start.result known.start.is low high
+        within flow south_wall)
+
+-- A row's loop ends exactly at its end, also when the row has one cell and the loop does nothing.
+pub at_end : (low i high : ℕ) → (low ≤ i) × (low < i → i ≤ high) → high ≤ i → low ≤ high → i ≡ high
+at_end low i high between done room =
+    let cases : (low < i) ⊎ (i ≤ low) = omega in elim cases [
+    | inl beyond ↦ omega only (between.1 beyond, done)
+    | inr stayed ↦ omega only (stayed, done, room)
+    ]
+
+abbrev pub Row : (n : ℕ) (old h east_old east south_old south : List ℤ) (k : ℕ) → Type 0
+Row n old h east_old east south_old south k = (water h ≡ water old) × Reached n old h east south k 0 k 0
+    × EastWall n east_old east × SouthWall n south_old south
+
+pub rest_of_row : {n k : ℕ} {old h h_end east_old east south_old south south_end : List ℤ} →
+    h_end ≡ h → south_end ≡ south → water h ≡ water old → Reached n old h east south k 0 k 0 →
+    EastWall n east_old east → SouthWall n south_old south → Row n old h_end east_old east south_old south_end k
+rest_of_row {n} {k} {old} {h} {h_end} {east_old} {east} {south_old} {south} h_is south_is sum reached easts souths =
+    subst⁻¹ (λ (z : List ℤ × List ℤ). Row n old z.0 east_old east south_old z.1 k) (λ i. (h_is i, south_is i))
+      (sum, reached, easts, souths)
+
+pub sweep-loop-j-preserved {𝓁} : sweep-loop-j-preserved-goal {𝓁}
+sweep-loop-j-preserved known =
+    let n = known.args.n in
+    let j = known.loop-j.j in
+    let start = known.start.result in
+    let space = known.loop-j-test.is in
+    let old = known.args.h.old in
+    let (sum, reached, east_wall, south_wall) = known.loop-i.invariant in
+    let stop : known.loop-i.i ≡ (start + n) - 1 =
+      at_end start known.loop-i.i ((start + n) - 1) known.loop-i.is-between known.loop-i-test.is (omega only space) in
+    let last : known.loop-i.i - start ≡ n - 1 = omega only (stop, space) in
+    let next = mod-eq_of_lt known.add-3.passed in
+    let easts = east_over n old known.loop-i.h known.loop-i.east known.loop-j.south j j 0
+      (subst (λ m. Reached n old known.loop-i.h known.loop-i.east known.loop-j.south j m j 0) last reached) in
+    subst⁻¹ (λ k. Row n old known.if-add-n.h known.args.east.old known.loop-i.east known.args.south.old
+        known.if-add-n.south k) next
+      (elim known.if-add-n.branch [
+      | inl way ↦
+          let (sum, reached, east_wall, south_wall) = way.loop-i-then-add-n.invariant in
+          let stop : way.loop-i-then-add-n.i ≡ start + n =
+            at_end start way.loop-i-then-add-n.i (start + n) way.loop-i-then-add-n.is-between
+              way.loop-i-then-add-n-test.is (omega only space) in
+          let last : way.loop-i-then-add-n.i - start ≡ n = omega only (stop, space) in
+          rest_of_row way.h-is way.south-is sum
+            (south_over n old way.loop-i-then-add-n.h known.loop-i.east way.loop-i-then-add-n.south (j + 1) j 0
+              (subst (λ l. Reached n old way.loop-i-then-add-n.h known.loop-i.east way.loop-i-then-add-n.south (j + 1) 0 j l)
+                last reached)) east_wall south_wall
+      | inr way ↦
+          rest_of_row way.h-is way.south-is sum
+            (south_last n old known.loop-i.h known.loop-i.east known.loop-j.south (j + 1) 0 j way.if-add-n.is easts)
+            east_wall south_wall
+      ])

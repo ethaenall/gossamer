@@ -127,6 +127,8 @@ and 300 ended more than 0.001 inside the radius.
 
 ## Measurements
 
+The recorded profile, timings and controlled pours below describe the earlier release before swept cloth contacts. Run the commands below to measure the current build.
+
 Run `npm run profile` to repeat the benchmark. It builds the standalone demo three times, checks that the files are identical and opens it offline in three fresh Chrome processes. This command needs Google Chrome and macOS or Linux with `ps`. Each report stays in `.build/profiles/` with a timestamp. Run `npm run card` to turn the latest report into a shareable PNG.
 
 [Share the benchmark image](art/performance.png) · [Inspect all three runs and the build hash](profile.json)
@@ -194,6 +196,7 @@ Click **Open Rattle** to pause on a real water contact. The ring marks the midpo
 1. [Contact.antt](../proofs/Contact.antt) defines six small expression trees and an interpreter over mathematical integers. It proves cancellation, including a drop and three rounded cloth shares, transfer, exact integer bounds, ideal mass weighting for the three moving material pairs, grid and mesh bounds, and two water accounting identities.
 2. Every build runs Open Rattle’s `antt check --no-cache`. Then `antt nf` evaluates the tuple of six expressions. [The translator](../tools/laws.mjs) accepts only the listed constructors and checks every output body against [the contracted Rattle implementation](../rattle/src/main.rt). The six functions in `.build/verification/rules.rt` go into both the browser solver and the native replay.
 3. The [Rattle crate](../rattle/) separately states the preconditions and results on machine integers. [Its proofs](../rattle/proofs/Lib.antt) answer 45 compiler obligations, including intermediate overflow, casts, caller preconditions and return values. The native example combines one impulse exchange, the last legal indices and a full water pool. Its exit status must be zero.
+4. The [ocean crate](../rattle/ocean/) holds the loop over all faces of the wave tank with its contract. The builds compile the same file with the contract lines removed. A library alone gets no verdict from Rattle, so [a small program](../rattle/tank/src/main.rt) sweeps a 2 by 2 tank and relies on that contract. [What it proves](ocean.md#what-is-proved-about-the-sweep) lists the limits.
 
 The standalone AnTT check admitted 29 declarations with zero rejections or holes. That count includes definitions. Its trusted base includes AnTT and the native natural-number extension. The normalizer can reuse a local cache. The browser also trusts the translator, Rust compiler and WebAssembly engine. The float integrator, detection, quantization, caller behavior and display remain outside these proofs. The ledger checks the actual count at runtime.
 
@@ -221,12 +224,13 @@ Run these commands from the Gossamer root after the proof setup above. Set `RATT
 export RATTLE_SOURCE=/absolute/path/to/openrattle
 (
   cd rattle &&
-  bazel build --override_module=rattle="$RATTLE_SOURCE/rattle" //:spill &&
-  bazel-bin/spill
+  bazel build --override_module=rattle="$RATTLE_SOURCE/rattle" //:spill //tank &&
+  bazel-bin/spill &&
+  bazel-bin/tank/tank
 )
 ```
 
-This was tested on Ubuntu 24.04 x86-64 with Open Rattle 23f51ca and Bazel 9.3.1. The build ran the contracts, theorem, typing and verdict steps for the crate and `core`. The same 45 answers in [Lib.antt](../rattle/proofs/Lib.antt) discharged the compiler's obligations, and `bazel-bin/spill` exited with zero. Removing a field from Lib.antt or adding an unknown one fails the theorem step, so the count matches the macOS driver. A cold build took about ten minutes.
+This was tested on Ubuntu 24.04 x86-64 with Open Rattle 23f51ca and Bazel 9.3.1. The build ran the contracts, theorem, typing and verdict steps for the crate and `core`. The same 45 answers in [Lib.antt](../rattle/proofs/Lib.antt) discharged the compiler's obligations, and `bazel-bin/spill` exited with zero. Removing a field from Lib.antt or adding an unknown one fails the theorem step, so the count matches the macOS driver. A cold build took about ten minutes. `//tank` also checks the [ocean crate](../rattle/ocean/) and passed the same steps on the same versions. With `--jobs=2` on 4 vCPUs the whole build took about 22 minutes, nearly all of it for `core`.
 
 ### Native replay on x86-64 Linux
 

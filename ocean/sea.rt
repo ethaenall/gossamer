@@ -14,6 +14,7 @@ struct Sea {
     // Only one pressure buffer is allocated. Spray can land on a full column.
     head: Vec<i32>,
     wide: Vec<i64>,
+    reference: bool,
     x: f32,
     radius: f32,
     gravity: f32,
@@ -42,6 +43,7 @@ impl Sea {
             east: vec![0; n * n],
             south: vec![0; n * n],
             head: if spray { Vec::new() } else { vec![0; n * n] },
+            reference: false,
             wide: if spray { vec![0; n * n] } else { Vec::new() },
             x,
             radius,
@@ -168,7 +170,9 @@ impl Sea {
                 self.y = (11.0 - 0.5 * self.gravity * t * t) as f64;
                 self.pressure(dx);
             }
-            if self.wide.is_empty() {
+            if self.reference {
+                sweep(&self.head, &mut self.h, &mut self.east, &mut self.south, n, gain, keep);
+            } else if self.wide.is_empty() {
                 active_sweep(&self.head, &mut self.h, &mut self.east, &mut self.south, n, gain, keep, transfer);
             } else {
                 active_sweep(&self.wide, &mut self.h, &mut self.east, &mut self.south, n, gain, keep, spray_transfer);
@@ -195,26 +199,6 @@ fn active_sweep<T: PartialEq>(
             }
         }
     }
-}
-
-// Use the same AnTT-generated signed pair as the cloth solver. Read the
-// frozen heads, then apply both sides of the transfer to the live heights.
-#[inline(always)]
-fn transfer(
-    head: &[i32],
-    h: &mut [i32],
-    flux: &mut [i32],
-    i: usize,
-    j: usize,
-    gain: f32,
-    keep: f32,
-) {
-    let slope = ((head[i] - head[j]) as f32 * gain) as i64;
-    let inertia = (flux[i] as f32 * keep) as i64;
-    let flow = i32::try_from(push(slope, inertia)).unwrap();
-    flux[i] = flow;
-    h[i] += i32::try_from(pull(slope, inertia)).unwrap();
-    h[j] += flow;
 }
 
 #[inline(always)]

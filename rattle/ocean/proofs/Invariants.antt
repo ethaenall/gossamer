@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌≡◌
+from Rattle.ocean.crate.given use sweep-given
+from Rattle.ocean.specs use water
+from Rattle.ocean.specs.Partway use EastWall, Reached, SouthWall
+
+abbrev pub sweep {𝓁} : sweep-given {𝓁, _}
+sweep = record {
+  loop-j = λ now. (water now.h.old ≡ water now.args.h.old)
+    × Reached now.n now.args.h.old now.h.old now.east.old now.south.old now.j 0 now.j 0
+    × EastWall now.n now.args.east.old now.east.old × SouthWall now.n now.args.south.old now.south.old;
+  loop-i = λ now. (water now.h.old ≡ water now.args.h.old)
+    × Reached now.n now.args.h.old now.h.old now.east.old now.south.old now.j (now.i - now.start) now.j 0
+    × EastWall now.n now.args.east.old now.east.old × SouthWall now.n now.args.south.old now.south.old;
+  loop-i-then-add-n = λ now. (water now.h.old ≡ water now.args.h.old)
+    × Reached now.n now.args.h.old now.h.old now.east.old now.south.old (now.j + 1) 0 now.j (now.i - now.start)
+    × EastWall now.n now.args.east.old now.east.old × SouthWall now.n now.args.south.old now.south.old;
+}

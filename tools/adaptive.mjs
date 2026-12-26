@@ -67,7 +67,7 @@ function run(model, size) {
 }
 
 async function compare(size, offset, expectedHash) {
-  const dense = await ocean(kernel);
+  const dense = await ocean(kernel, { reference: true });
   dense.reset(size, 4, offset, 16);
   const reference = run(
     {
@@ -143,6 +143,7 @@ writeFileSync(
   '.build/adaptive.json',
   JSON.stringify(
     {
+      baseline: 'full contracted sweep',
       cpu: cpus()[0].model,
       node: process.version,
       wasm: digest(kernel),

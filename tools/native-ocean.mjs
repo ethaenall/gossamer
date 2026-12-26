@@ -10,7 +10,9 @@ assert.ok(process.env.RATTLE_SOURCE, 'Set RATTLE_SOURCE to the macOS port.');
 const dir = resolve('.build/ocean-native');
 const root = resolve(process.env.RATTLE_SOURCE);
 mkdirSync(dir, { recursive: true });
-const input = ['.build/verification/rules.rt', 'ocean/sea.rt']
+const input = ['rules.rt', 'sweep.rt']
+  .map((f) => '.build/verification/' + f)
+  .concat('ocean/sea.rt')
   .map((f) => readFileSync(f, 'utf8'))
   .join('\n');
 writeFileSync(

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
-import { lower } from './laws.mjs';
+import { lower, sweep } from './laws.mjs';
 
 const home = resolve(process.env.OPENRATTLE ?? '.build/openrattle', 'antt');
 const lib = resolve(home, 'lib');
@@ -14,6 +14,7 @@ const dir = resolve('.build/verification');
 const source = readFileSync('proofs/Contact.antt', 'utf8');
 const ocean = readFileSync('proofs/Ocean.antt', 'utf8');
 const spray = readFileSync('proofs/Spray.antt', 'utf8');
+const sweepSource = readFileSync('rattle/ocean/src/lib.rt', 'utf8');
 const crate = readFileSync('rattle/src/main.rt', 'utf8');
 const file = 'src/Contact.antt';
 const check = ['check', '--no-cache', '-j', '2', 'src'];
@@ -73,6 +74,7 @@ export function generate() {
   if (nf.status !== 0) throw Error(nf.log);
   const code = lower(nf.output, crate);
   writeFileSync(dir + '/rules.rt', code);
+  writeFileSync(dir + '/sweep.rt', sweep(sweepSource, crate));
   console.log('Open Rattle · ' + summary[0] + ' · six rules emitted');
 }
 

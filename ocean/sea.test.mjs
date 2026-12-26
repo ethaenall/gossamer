@@ -55,3 +55,45 @@ test('a centered strike is symmetric and sends the first crest outward', async (
   s.advance(180);
   assert.deepEqual(s.field, reference);
 });
+test('an overflow stops the tank between two transfers, never halfway through one', async () => {
+  const s = await ocean(bytes);
+  s.reset(64, 0);
+  const full = 2 ** 31 - 1;
+  const cell = 32 * 64 + 31;
+  s.field[cell] = 1e8;
+  s.advance(); // Water now runs from this cell into the next one.
+  s.field.fill(0);
+  // The next cell can't take any more. Neither can the one behind it, so it stays full until then.
+  for (const i of [cell, cell + 1, cell + 1 - 64]) s.field[i] = full;
+  assert.throws(() => s.advance(), WebAssembly.RuntimeError);
+  assert.notEqual(s.field[cell], full); // Other transfers had already happened.
+  assert.equal(s.field[cell + 1], full);
+  assert.equal(s.measure().residual, 3 * full);
+});
+
+test('skipping quiet faces agrees with the full contracted sweep after every tick', async () => {
+  const fast = await ocean(bytes);
+  const full = await ocean(bytes, { reference: true });
+  for (const args of [[96, 4, 6, 16], [257, 2, -5, 32]]) {
+    fast.reset(...args);
+    full.reset(...args);
+    for (let tick = 1; tick <= 300; tick++) {
+      fast.advance();
+      full.advance();
+      assert.deepEqual(fast.field, full.field, args[0] + ' grid at tick ' + tick);
+    }
+  }
+});
+
+test('a rejected combination of solver modes preserves the live tank', async () => {
+  await assert.rejects(ocean(bytes, { reference: true, spray: true }), RangeError);
+  for (const mode of [{ spray: true }, { reference: true }]) {
+    const sea = await ocean(bytes, mode);
+    sea.reset(96);
+    sea.advance(150);
+    const before = sea.field.slice();
+    assert.throws(() => sea.reset(128, 4, 0, 16, 0.25), RangeError);
+    assert.equal(sea.tick, 150);
+    assert.deepEqual(sea.field, before);
+  }
+});

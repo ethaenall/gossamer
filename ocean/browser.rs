@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 use std::cell::RefCell;
 include!("../.build/verification/rules.rt");
+include!("../.build/verification/sweep.rt");
 include!("sea.rt");
 include!("spray.rt");
 thread_local! { static SEA: RefCell<Option<Sea>> = const { RefCell::new(None) }; }
@@ -26,6 +27,15 @@ fn init_tank(n: usize, radius: f32, x: f32, gravity: f32, spray: bool) -> bool {
         state.take();
         *state = Some(Sea::tank(n, radius, x, gravity, spray));
     });
+    true
+}
+// The full contracted sweep is also available for direct comparisons.
+#[no_mangle]
+pub fn init_reference(n: usize, radius: f32, x: f32, gravity: f32) -> bool {
+    if !init(n, radius, x, gravity) {
+        return false;
+    }
+    SEA.with(|s| s.borrow_mut().as_mut().unwrap().reference = true);
     true
 }
 #[no_mangle]

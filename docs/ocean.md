@@ -2,7 +2,7 @@
 
 A sphere falls into a square ocean. Can a wave cross a million cells without creating a single unit of water?
 
-[Water solver](../ocean/sea.rt) · [Open Rattle proof](../proofs/Ocean.antt) · [Machine-readable results](ocean-scale.json)
+[Water solver](../ocean/sea.rt) · [Proved sweep](../rattle/ocean/src/lib.rt) · [Open Rattle proof](../proofs/Ocean.antt) · [Machine-readable results](ocean-scale.json)
 
 ## Run the experiment
 
@@ -18,17 +18,40 @@ The moon starts 11 units above the mean surface and falls under constant acceler
 
 Each face receives two signed integers. One comes from the height gradient and the other from the damped flow. The same AnTT-generated `push` and `pull` functions that exchange a contact impulse in Catch the Spill now move height between columns. One height unit is 1/65,536 of a scene unit. Every column covers the same area.
 
-[AnTT](../proofs/Ocean.antt) proves that the sum of the heights stays the same for any starting heights and any list of transfers between cells in the tank. The model follows [`transfer` in sea.rt](../ocean/sea.rt). It adds `pull` to cell `i`, then `push` to cell `j`. The cells may coincide and the list may repeat or skip faces. The ocean passes the slope and inertia without clamping them. The proof uses `balance`, which holds for all mathematical integers and needs no bound on either input.
+[AnTT](../proofs/Ocean.antt) proves that the sum of the heights stays the same for any starting heights and any list of paired transfers between cells in the tank. It also checks the integer accounting at a seam between [adaptive tiles](adaptive.md).
 
-The build generates `push` and `pull` from the terms in the proof. The rest of the model is handwritten. We rely on reading the two face loops to check that the indices stay in the tank. The proof takes the integer inputs as given and leaves the float calculations unchecked.
+### Which loop runs
 
-The WebAssembly build checks indices and integer overflow. It converts the results of `push` and `pull` to 32-bit integers with `i32::try_from`. A trap on the second write can leave the first write in place, so conservation applies to ticks that complete. Tests separately sum the actual heights. Neither the proof nor a zero sum establishes that all the right faces were visited or that wave heights are physically accurate.
+- The regular solver skips the quiet ends of each row. It calls the [contracted transfer](../rattle/ocean/src/lib.rt) on each remaining face. Equal frozen heads and zero stored flow are both required to skip a face.
+- The [adaptive benchmark](../tools/adaptive.mjs) uses the full contracted sweep as its dense reference. Pass `{ reference: true }` to `ocean` to run it directly. [Regression tests](../ocean/sea.test.mjs) compare every height against the optimized loop after every tick.
+- The interactive demo enables [spray](spray.md). It uses the same quiet-face test with 64-bit pressure heads. A landing can fill a column, so the solver limits flow to what both columns and the stored flow can represent. The water total includes all packets in flight.
+
+The Rattle contract below applies to the full sweep. Runtime tests cover the optimized traversal, spray path and adaptive tiles.
+
+### What is proved about the sweep
+
+[`sweep`](../rattle/ocean/src/lib.rt) visits all faces once per substep. Its contract is checked by the Rattle compiler from Open Rattle, for every grid size, every starting height and every flow. If `sweep` returns:
+
+- The sum of all heights is what it was before.
+- Each cell has changed by exactly the flows through its four faces. No face is skipped or counted twice, and nothing crosses a wall.
+- The unused flow entries along the east and south walls are untouched.
+
+[The definitions](../rattle/ocean/specs/Lib.antt) behind these three lines fit on a page. `settled` is the one to read. [A small program](../rattle/tank/src/main.rt) uses the contract to prove that its tank ends with the water it started with. The compiler also checks that both inputs of every `push` and `pull` are within the bounds that their own contracts ask for. `transfer` clamps them to ±8,388,607, which is 128 units of height in one substep.
+
+The contract does not cover:
+
+- **The size of a flow.** It comes from float arithmetic. A solver that moved no water at all would meet the contract, so the replay, symmetry and wave tests still matter.
+- **Traps.** A height that overflows 32 bits stops the program. `transfer` computes both new heights before it writes either one, so the pair that trapped stays whole. Transfers from earlier in that sweep have already happened.
+- **The pressure footprint** and everything else in `sea.rt`.
+
+The build drops the contract lines from the proved file and compiles the rest for the browser and the native replay. [The script](../tools/laws.mjs) stops at anything else that it does not expect. `npm run check` does not run the Rattle compiler, so [check the contract](solver.md#bazel-on-x86-64-linux) after changing the sweep. Tests separately sum the actual heights.
+The standard build also checks a digest of the contract and proof inputs against [Farouk Umar’s submission](https://github.com/ethaenall/gossamer/pull/27). That check detects missing or changed files. Only the separate Linux Bazel build checks the Rattle contract itself.
 
 This is a linear wave tank in scene units. The browser uses a prescribed impact. The [rebound experiment](rebound.md) lets the fluid act back on the sphere. A single height per column cannot represent breaking water, rock fracture, vaporization or planetary gravity.
 
 ## Solver budget
 
-These measurements predate the spray changes. Widening the temporary pressure field adds four bytes per column, or 4 MiB at 1,024². The earlier run used an Apple M5 Pro with Node 22.23.1 and the WebAssembly solver. The grid spans 48 units, wave speed is 10, radius is 4 and acceleration is 16. Each 120 Hz tick gets **8.33 ms**. Finer grids need more substeps to keep wave travel below half a cell per substep.
+These baseline measurements predate the quiet-face optimization and live spray. Widening the temporary pressure field adds four bytes per column, or 4 MiB at 1,024². The earlier run used an Apple M5 Pro with Node 22.23.1 and the WebAssembly solver. The grid spans 48 units, wave speed is 10, radius is 4 and acceleration is 16. Each 120 Hz tick gets **8.33 ms**. Finer grids need more substeps to keep wave travel below half a cell per substep.
 
 | Grid | Water cells | Substeps | Median tick | p95 tick | Wasm memory |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -44,11 +67,11 @@ Each size started in a fresh module. The [benchmark](../tools/scale.mjs) timed 1
 
 ## Help reach the next size
 
-Try tiling the face loops or removing a full-grid copy. Compare the same scenario at 512² and 768², include the CPU and toolchain, and attach the JSON. Keep the fixed timestep, exact ledger and replay tests. The next target is p95 below 8.33 ms at 768² on the same machine.
+Try removing a full-grid copy. Compare the same scenario at 512² and 768², include the CPU and toolchain, and attach the JSON. Keep the fixed timestep, exact ledger and replay tests. Measure both the early impact and the later reflection, when fewer faces are quiet.
 
 ## Play Moonfall
 
-[Download the offline demo](Moonfall.zip?raw=true), unzip it and open `Moonfall.html` in a WebGL 2 browser. Choose the moon radius, horizontal offset and grid size, then press **Drop moon**. Drag to orbit, scroll to zoom, or pause and look into the cavity. In a new build, Tab to the ocean and use the arrow keys to orbit and + or − to zoom. Home restores the view at the current instant. An impact runs for six simulated seconds. Changing any slider or the grid resets the scene.
+[Download the offline demo](Moonfall.zip?raw=true), unzip it and open `Moonfall.html` in a WebGL 2 browser. Choose the moon radius, horizontal offset and grid size, then press **Drop moon**. Drag to orbit, scroll to zoom, or pause and look into the cavity. Tab to the ocean and use the arrow keys to orbit and + or − to zoom. Home restores the view at the current instant. An impact runs for six simulated seconds. Changing any slider or the grid resets the scene.
 
 
 The **Open Rattle** panel adds the signed change in the surface to the water still in flight. **Save run data** writes a local JSON snapshot. An empty timing field means the scene has yet to complete a sampling window. WebAssembly memory can stay at its high-water mark after reducing the grid in the same session.
