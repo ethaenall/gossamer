@@ -24,7 +24,7 @@ The build generates `push` and `pull` from the terms in the proof. The rest of t
 
 The WebAssembly build checks indices and integer overflow. It converts the results of `push` and `pull` to 32-bit integers with `i32::try_from`. A trap on the second write can leave the first write in place, so conservation applies to ticks that complete. Tests separately sum the actual heights. Neither the proof nor a zero sum establishes that all the right faces were visited or that wave heights are physically accurate.
 
-This is a linear wave tank with a prescribed impact, in scene units. The body does not react to the fluid. A single height per column cannot represent breaking water, rock fracture, vaporization or planetary gravity.
+This is a linear wave tank in scene units. The browser uses a prescribed impact. The [rebound experiment](rebound.md) lets the fluid act back on the sphere. A single height per column cannot represent breaking water, rock fracture, vaporization or planetary gravity.
 
 ## Solver budget
 
