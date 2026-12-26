@@ -4,6 +4,13 @@ const TILE: usize = 32;
 const REFINE: i32 = 1536;
 const QUIET: i32 = 1024;
 
+// Valid rates fit in 24 signed bits. The faster Wasm i32 conversion
+// saturates outside that range, where rate still rejects either extreme.
+#[inline(always)]
+fn quantize(value: f32) -> i64 {
+    value as i32 as i64
+}
+
 // A lane becomes an input again when two lanes are added with push
 // or pull. Check the generated rules' operand contract on both paths.
 #[inline(always)]
@@ -357,8 +364,11 @@ fn fine_face(
     gain: f32,
     keep: f32,
 ) {
-    let slope = ((i64::from(head[i]) - i64::from(head[j])) as f32 * gain) as i64;
-    let drag = (flux[i] as f32 * keep) as i64;
+    if head[i] == head[j] && flux[i] == 0 {
+        return;
+    }
+    let slope = quantize((i64::from(head[i]) - i64::from(head[j])) as f32 * gain);
+    let drag = quantize(flux[i] as f32 * keep);
     let q = rate(slope, drag) as i32;
     flux[i] = q;
     h[i] += i32::try_from(pull(slope, drag)).unwrap();
@@ -383,10 +393,13 @@ fn coarse_face(
     let j = i + 2 * dir;
     let a = i + dir;
     let b = a + along;
+    if flux[a] == 0 && flux[b] == 0 && (!first || head[i] == head[j]) {
+        return;
+    }
     if first {
-        let slope = ((i64::from(head[i]) - i64::from(head[j])) as f32 * gain) as i64;
+        let slope = quantize((i64::from(head[i]) - i64::from(head[j])) as f32 * gain);
         for k in [a, b] {
-            flux[k] = rate(slope, (flux[k] as f32 * keep) as i64) as i32;
+            flux[k] = rate(slope, quantize(flux[k] as f32 * keep)) as i32;
         }
     }
     let (u, v) = (flux[a] as i64, flux[b] as i64);
@@ -440,8 +453,8 @@ fn seam(
             let fine = first + lane * along;
             let shift = if lane == 0 { -slope } else { slope };
             let diff = center * 0.25 + shift / 16. - head[fine] as f32;
-            let slope = (diff * (gain * (2. / 3.))) as i64;
-            let drag = (flux[face] as f32 * keep) as i64;
+            let slope = quantize(diff * (gain * (2. / 3.)));
+            let drag = quantize(flux[face] as f32 * keep);
             // Signed toward the fine side, even on the west or north edge.
             let q = rate(slope, if fine_first { -drag } else { drag });
             flux[face] = i32::try_from(if fine_first { -q } else { q }).unwrap();

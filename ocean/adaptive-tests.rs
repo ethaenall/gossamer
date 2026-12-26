@@ -482,3 +482,28 @@ fn mixed_faces_refresh_heads_and_rates_on_the_second_step() {
         }
     }
 }
+
+#[test]
+fn quiet_tiles_keep_momentum_and_check_large_rates() {
+    let mut h = [0; 8];
+    let flat = h;
+    let mut flow = [0; 8];
+    flow[0] = -12;
+    fine_face(&flat, &mut h, &mut flow, 0, 1, 0.25, 0.5);
+    assert_eq!(&h[..2], &[6, -6]);
+
+    // A single active lane must prevent a coarse skip in either phase.
+    for lane in [1, 5] {
+        for first in [true, false] {
+            h.fill(0);
+            flow.fill(0);
+            flow[lane] = 12;
+            coarse_face(&flat, &mut h, &mut flow, 0, 1, 4, 0.25, 0.5, first);
+            let q = if first { 6 } else { 12 };
+            assert_eq!((h[0], h[2]), (-q, q));
+        }
+    }
+    for value in [-f32::MAX, f32::MAX, -8388608., 8388608.] {
+        assert!(std::panic::catch_unwind(|| rate(quantize(value), 0)).is_err());
+    }
+}
