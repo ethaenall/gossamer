@@ -11,7 +11,9 @@ struct Sea {
     h: Vec<i32>,
     east: Vec<i32>,
     south: Vec<i32>,
+    // Only one pressure buffer is allocated. Spray can land on a full column.
     head: Vec<i32>,
+    wide: Vec<i64>,
     x: f32,
     radius: f32,
     gravity: f32,
@@ -28,6 +30,10 @@ struct Floating {
 
 impl Sea {
     fn new(n: usize, radius: f32, x: f32, gravity: f32) -> Self {
+        Self::tank(n, radius, x, gravity, false)
+    }
+
+    fn tank(n: usize, radius: f32, x: f32, gravity: f32, spray: bool) -> Self {
         Self {
             n,
             // c dt / dx <= 4/9 even at the largest offered resolution.
@@ -35,7 +41,8 @@ impl Sea {
             h: vec![0; n * n],
             east: vec![0; n * n],
             south: vec![0; n * n],
-            head: vec![0; n * n],
+            head: if spray { Vec::new() } else { vec![0; n * n] },
+            wide: if spray { vec![0; n * n] } else { Vec::new() },
             x,
             radius,
             gravity,
@@ -88,7 +95,13 @@ impl Sea {
     // gives the head h + P for the water and reaction -P'(y)(h + P) on the
     // sphere. Read the same frozen heads as the transfer sweep.
     fn pressure(&mut self, dx: f32) -> f64 {
-        self.head.copy_from_slice(&self.h);
+        if self.wide.is_empty() {
+            self.head.copy_from_slice(&self.h);
+        } else {
+            for i in 0..self.h.len() {
+                self.wide[i] = self.h[i] as i64;
+            }
+        }
         let y = self.y as f32;
         let cap = self.radius * self.radius - y * y;
         if cap <= 0.0 {
@@ -106,7 +119,12 @@ impl Sea {
                 // A smooth, compact cap avoids a singular gradient at the rim.
                 let t = (cap - x * x - z * z).max(0.0) / (self.radius * self.radius);
                 let k = j * n + i;
-                self.head[k] += (Q * PATCH * self.radius * t * t) as i32;
+                let pressure = (Q * PATCH * self.radius * t * t) as i32;
+                if !self.wide.is_empty() {
+                    self.wide[k] += pressure as i64;
+                    continue;
+                }
+                self.head[k] += pressure;
                 if self.body.is_some() {
                     // P = PATCH r t² and dt/dy = -2y/r² inside the footprint.
                     let slope = 4.0 * PATCH * y / self.radius * t;
@@ -119,6 +137,10 @@ impl Sea {
 
     fn advance(&mut self) {
         self.advance_substeps(self.substeps);
+    }
+
+    fn substep(&mut self) {
+        self.advance_substeps(1);
     }
 
     fn advance_substeps(&mut self, count: usize) {
@@ -146,33 +168,30 @@ impl Sea {
                 self.y = (11.0 - 0.5 * self.gravity * t * t) as f64;
                 self.pressure(dx);
             }
-            // Keep the original order within each active span.
-            for j in 0..n {
-                let start = j * n;
-                for i in active_faces(&self.head, &self.east, start, start + n - 1, 1) {
-                    transfer(
-                        &self.head,
-                        &mut self.h,
-                        &mut self.east,
-                        i,
-                        i + 1,
-                        gain,
-                        keep,
-                    );
-                }
-                if j + 1 < n {
-                    for i in active_faces(&self.head, &self.south, start, start + n, n) {
-                        transfer(
-                            &self.head,
-                            &mut self.h,
-                            &mut self.south,
-                            i,
-                            i + n,
-                            gain,
-                            keep,
-                        );
-                    }
-                }
+            if self.wide.is_empty() {
+                active_sweep(&self.head, &mut self.h, &mut self.east, &mut self.south, n, gain, keep, transfer);
+            } else {
+                active_sweep(&self.wide, &mut self.h, &mut self.east, &mut self.south, n, gain, keep, spray_transfer);
+            }
+        }
+    }
+}
+
+// Visit the same active spans for either representation. The pressure buffer
+// stays fixed while neighboring live heights change.
+fn active_sweep<T: PartialEq>(
+    head: &[T], h: &mut [i32], east: &mut [i32], south: &mut [i32],
+    n: usize, gain: f32, keep: f32,
+    move_face: impl Fn(&[T], &mut [i32], &mut [i32], usize, usize, f32, f32),
+) {
+    for j in 0..n {
+        let start = j * n;
+        for i in active_faces(head, east, start, start + n - 1, 1) {
+            move_face(head, h, east, i, i + 1, gain, keep);
+        }
+        if j + 1 < n {
+            for i in active_faces(head, south, start, start + n, n) {
+                move_face(head, h, south, i, i + n, gain, keep);
             }
         }
     }
@@ -198,11 +217,37 @@ fn transfer(
     h[j] += flow;
 }
 
+#[inline(always)]
+fn spray_transfer(
+    head: &[i64],
+    h: &mut [i32],
+    flux: &mut [i32],
+    i: usize,
+    j: usize,
+    gain: f32,
+    keep: f32,
+) {
+    let slope = ((head[i] - head[j]) as f32 * gain) as i64;
+    let inertia = (flux[i] as f32 * keep) as i64;
+    // Even after a landing fills a column, the next step can have
+    // inward momentum. Limit the pair together and store the actual flow.
+    let a = h[i] as i64;
+    let b = h[j] as i64;
+    let min = i32::MIN as i64;
+    let max = i32::MAX as i64;
+    let lo = (a - max).max(min - b).max(-max);
+    let hi = (a - min).min(max - b).min(max);
+    let flow = push(slope, inertia).clamp(lo, hi);
+    flux[i] = flow as i32;
+    h[i] += pull(flow, 0) as i32;
+    h[j] += push(flow, 0) as i32;
+}
+
 // Trim only the quiet ends. Equal frozen heads give zero slope. Stored
 // flow must also be zero or inertia can still move water on a flat face.
 #[inline(always)]
-fn active_faces(
-    head: &[i32],
+fn active_faces<T: PartialEq>(
+    head: &[T],
     flux: &[i32],
     start: usize,
     end: usize,

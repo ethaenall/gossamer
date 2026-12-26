@@ -1,0 +1,82 @@
+-- Signed changes in 1/65536 column-height units. Only a positive
+-- crest can donate. A returning packet can land in a trough.
+use native.Int as I
+from native.Int use ℤ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from std.Path use ◌≡◌
+from gossamer.Contact use push, pull, eval
+
+abbrev pub debit : ℤ → ℤ
+debit q = eval q 𝟘 𝟘 pull
+
+abbrev pub credit : ℤ → ℤ
+credit q = eval q 𝟘 𝟘 push
+
+pub launch : (h a q : ℤ) → 𝟘 ≤ a → 𝟘 ≤ q → q ≤ h →
+    (𝟘 ≤ h + debit q) × (𝟘 ≤ a + credit q)
+    × ((h + debit q) + (a + credit q) ≡ h + a)
+launch h a q ha hq avail = omega (I.linear, ha, hq, avail)
+
+pub land : (h a q : ℤ) → 𝟘 ≤ q → q ≤ a →
+    (𝟘 ≤ a + debit q) × ((h + credit q) + (a + debit q) ≡ h + a)
+land h a q hq avail = omega (I.linear, hq, avail)
+
+-- The second request sees the first debit, even within one tick.
+pub compete : (h p q : ℤ) → 𝟘 ≤ p → 𝟘 ≤ q → p ≤ h → q ≤ h + debit p →
+    (p + q ≤ h) × (𝟘 ≤ (h + debit p) + debit q)
+compete h p q hp hq first second = omega (I.linear, hp, hq, first, second)
+
+-- Fractions of a cell, after clamping to the outer column centers.
+abbrev pub fraction : ℤ → Type 0
+fraction w = (𝟘 ≤ w) × (w ≤ I.of_nat 256)
+
+-- Round to the nearest unit, giving a tie to the higher coordinate.
+pub share : ℤ → ℤ → ℤ
+share q w = (q * w + I.of_nat 128) / I.of_nat 256
+
+share_bounds : (q w : ℤ) → 𝟘 ≤ q → fraction w →
+    (𝟘 ≤ share q w) × (𝟘 ≤ q - share q w)
+unfolding share
+share_bounds q w hq hw =
+    omega (I.linear, I.division, I.mul_nonneg hq hw.0, I.mul-le-mul_left hw.1 hq)
+
+share_ends : (q : ℤ) → (share q 𝟘 ≡ 𝟘) × (share q (I.of_nat 256) ≡ q)
+unfolding share
+share_ends q = omega (I.linear, I.division, I.mul-zero q)
+
+-- Split between rows first, then within each row. Always subtract the
+-- rounded share to get its partner. The order is NW, NE, SW, SE.
+abbrev pub split : ℤ → ℤ → ℤ → ℤ × ℤ × ℤ × ℤ
+split q fx fz =
+    let south = share q fz in
+    let north = q - south in
+    let ne = share north fx in
+    let se = share south fx in
+    (north - ne, ne, south - se, se)
+
+pub deposited : (q fx fz : ℤ) →
+    credit (split q fx fz).0 + credit (split q fx fz).1
+      + credit (split q fx fz).2 + credit (split q fx fz).3 ≡ q
+deposited q fx fz = omega I.linear
+
+pub nonnegative : (q fx fz : ℤ) → 𝟘 ≤ q → fraction fx → fraction fz →
+    (𝟘 ≤ (split q fx fz).0) × (𝟘 ≤ (split q fx fz).1)
+    × (𝟘 ≤ (split q fx fz).2) × (𝟘 ≤ (split q fx fz).3)
+nonnegative q fx fz hq hx hz =
+    let rows = share_bounds q fz hq hz in
+    omega (I.linear, share_bounds (q - share q fz) fx rows.1 hx,
+      share_bounds (share q fz) fx rows.0 hx)
+
+-- At each edge both opposite columns get zero. At a corner the two
+-- incident edges therefore leave just one column for the whole packet.
+pub edges : (q f : ℤ) → fraction f →
+    ((split q 𝟘 f).1 ≡ 𝟘) × ((split q 𝟘 f).3 ≡ 𝟘)
+    × ((split q (I.of_nat 256) f).0 ≡ 𝟘) × ((split q (I.of_nat 256) f).2 ≡ 𝟘)
+    × ((split q f 𝟘).2 ≡ 𝟘) × ((split q f 𝟘).3 ≡ 𝟘)
+    × ((split q f (I.of_nat 256)).0 ≡ 𝟘) × ((split q f (I.of_nat 256)).1 ≡ 𝟘)
+edges q f hf =
+    let ends = share_ends q in
+    let south = share q 𝟘 in
+    let north = q - share q (I.of_nat 256) in
+    omega (I.linear, ends, share_ends (share q f), share_ends (q - share q f),
+      share_bounds south f (omega (I.linear, ends)) hf,
+      share_bounds north f (omega (I.linear, ends)) hf)

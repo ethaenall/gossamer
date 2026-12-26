@@ -1,0 +1,2231 @@
+// One unit is 1/65536 of one column's height, with all columns sharing
+// the same area for the whole run. No allocations after initialization.
+const MAX_PACKETS: usize = 8000;
+
+#[derive(Clone, Copy, Default)]
+struct Packet {
+    ticket: u64,
+    landed: u64,
+    amount: i32,
+    born: u32,
+    source: usize,
+    initial_height: f64,
+    velocity: [f32; 3],
+    // Keep the wave clock through deposit and any overflow retries.
+    // A round trip through seconds can move a reflected tie by an ulp.
+    contact_step: Option<f64>,
+}
+
+impl Packet {
+    fn age_steps(&self, sea: &Sea) -> f64 {
+        (sea.tick - self.born) as f64
+    }
+
+    fn at(&self, sea: &Sea, t: f64) -> [f64; 3] {
+        let center = |i: usize| (i as f64 + 0.5) * SIDE as f64 / sea.n as f64 - 0.5 * SIDE as f64;
+        let x = center(self.source % sea.n);
+        let z = center(self.source / sea.n);
+        let y = self.initial_height;
+        let [u, v, w] = self.velocity;
+        [
+            reflect(x + u as f64 * t),
+            y + v as f64 * t - 0.5 * sea.gravity as f64 * t * t,
+            reflect(z + w as f64 * t),
+        ]
+    }
+
+    // Measure displacement from an integer center. Keep its fraction
+    // separate so a small motion never loses bits to a large origin.
+    // Unfold the wall, then mirror the two bracketing centers back.
+    fn patch(&self, sea: &Sea, k: f64, deposit: bool) -> Patch {
+        let n = sea.n;
+        let scale = SIDE as f64 * HZ as f64 * sea.substeps as f64;
+        let axis = |i: usize, v: f32| {
+            // Split before division. For example, 8.7 cells gives a
+            // remainder of 4032/5760 without subtracting 8 from 8.7.
+            let displacement = v as f64 * n as f64 * k;
+            let whole = (displacement / scale).floor();
+            let f = (displacement - whole * scale).clamp(0.0, scale);
+            // Rounding occurs before reflection. A long flight can
+            // span many tank widths even if it lands near its source.
+            let span = displacement.abs().max(n as f64 * scale);
+            let f = if deposit { snap(f, scale, span) } else { f };
+            let mirror = |j: i64| {
+                let u = j.rem_euclid(2 * n as i64) as usize;
+                u.min(2 * n - 1 - u)
+            };
+            let j = i as i64 + whole as i64;
+            let (a, b) = (mirror(j), mirror(j + 1));
+            if a == b {
+                if a == 0 { (0, 0.0) } else { (n - 2, scale) }
+            } else if a < b {
+                (a, f)
+            } else {
+                (b, scale - f)
+            }
+        };
+        Patch::from_axes(n, scale, axis(self.source % n, self.velocity[0]), axis(self.source / n, self.velocity[2]))
+    }
+
+    // Use the common denominator of the two cell fractions. It contains
+    // hz², which cancels the conversion of k² to seconds squared. A
+    // fractional height at an exact endpoint need never be divided out.
+    fn gap(&self, sea: &Sea, s: f64) -> f64 {
+        self.gap_at(sea, Sum(s, 0.), true)
+    }
+
+    fn motion_bound(&self, sea: &Sea, k: f64, hz: f64) -> f64 {
+        let travel = k * ((self.velocity[1] as f64).abs() * hz + 0.5 * sea.gravity as f64 * k);
+        travel * (SIDE as f64 * SIDE as f64 * Q as f64)
+    }
+
+    fn gap_at(&self, sea: &Sea, fraction: Sum, classify: bool) -> f64 {
+        let s = fraction.0;
+        let hz = HZ as f64 * sea.substeps as f64;
+        let k = (sea.tick - self.born - 1) as f64 + s;
+        let (level, magnitude) = self.patch(sea, k, false).level_numerator(sea, s, self.initial_height);
+        let fall = k * (self.velocity[1] as f64 * hz - 0.5 * sea.gravity as f64 * k);
+        let gap = fall * (SIDE as f64 * SIDE as f64 * Q as f64) - level;
+        // Guard endpoint and minimum signs against cancellation. Scale
+        // by the absolute terms before subtraction. Keep full precision
+        // during bisection so the band cannot shift a weight tie.
+        let motion = self.motion_bound(sea, k, hz);
+        let size = motion + magnitude;
+        // The error in each interpolation weight grows with the unfolded
+        // distance, even when the packet returns near its source. Use that
+        // wider bound only to select the more precise evaluation.
+        let speed = (self.velocity[0] as f64).abs() + (self.velocity[2] as f64).abs();
+        let cells = k * speed * sea.n as f64 / (SIDE as f64 * hz);
+        // At a center cut, even a small residual in the time can
+        // matter when a crest recedes near the end of the substep.
+        if gap.abs() <= 16.0 * f64::EPSILON * (size + cells * magnitude) || fraction.1 != 0. {
+            let (value, active) = self.refined_gap(sea, k, fraction, hz);
+            let refined = value.0 + value.1;
+            if !classify {
+                // Even the compensated cut time can leave a second-order
+                // residual at a rational center. So can the products of
+                // the weights where a substep starts or ends between two
+                // centers. A spurious positive sign there would sever one
+                // continuous dip, a negative one would add a dip. Use the
+                // scale of the compensated operations only at these cuts.
+                let error = 64. * f64::EPSILON * f64::EPSILON * (size + magnitude * cells);
+                let cut = fraction.1 != 0. || s == 0. || s == 1.;
+                if cut && refined.abs() <= error { return 0.; }
+                return refined;
+            }
+            return if refined.abs() <= 16.0 * f64::EPSILON * (motion + active) { 0.0 } else { refined };
+        }
+        gap
+    }
+
+    // Close to a root the vertical motion and surface slope can cancel.
+    // Recompute that sign with the rounding errors of sums and products
+    // carried along, including at patch boundaries and local minima.
+    fn refined_gap(&self, sea: &Sea, k: f64, fraction: Sum, hz: f64) -> (Sum, f64) {
+        let n = sea.n;
+        let scale = SIDE as f64 * hz;
+        // Preserve the low bits of steps + s in both displacements.
+        let age = Sum((sea.tick - self.born - 1) as f64, 0.) + fraction;
+        let axis = |i: usize, speed: f32| {
+            let rate = speed as f64 * n as f64;
+            let whole = (rate * k / scale).floor();
+            let mut j = i as i64 + whole as i64;
+            let width = Sum(scale, 0.);
+            let mut rem = Sum(rate, 0.) * age - Sum(whole, 0.) * width;
+            // Rounding can select the adjacent cell at a center. Move
+            // the index with the remainder before reflecting either.
+            if rem.0 < 0. {
+                j -= 1;
+                rem = rem + width;
+            } else if (rem - width).0 >= 0. {
+                j += 1;
+                rem = rem - width;
+            }
+            let j = j.rem_euclid(2 * n as i64) as usize;
+            if j == n - 1 { (n - 2, width) }
+            else if j == 2 * n - 1 { (0, Sum(0., 0.)) }
+            else if j < n { (j, rem) }
+            else { (2 * n - 2 - j, width - rem) }
+        };
+        let (i, x) = axis(self.source % n, self.velocity[0]);
+        let (j, z) = axis(self.source / n, self.velocity[2]);
+        let patch = Patch::from_axes(n, scale, (i, x.0), (j, z.0));
+        let (west, north) = (Sum(scale, 0.) - x, Sum(scale, 0.) - z);
+        let weights = [west * north, x * north, west * z, x * z];
+        let mut active = 0.;
+        let mut level = Sum(0., 0.);
+        for (cell, weight) in patch.cells.into_iter().zip(weights) {
+            // A zero-weight neighbor cannot catch the packet, even
+            // when a large credit there changes the next cascade.
+            if weight.0 == 0. { continue; }
+            let [west, east, north, south] = flows(sea, cell);
+            let delta = (west - east + north - south) as f64;
+            let h = sea.h[cell] as f64 - self.initial_height * Q as f64;
+            active += (h.abs() + ((1. - fraction.0) * delta).abs()) * weight.0;
+            level = level + (Sum(h - delta, 0.) + fraction * Sum(delta, 0.)) * weight;
+        }
+        let fall = Sum(self.velocity[1] as f64 * hz, 0.) - Sum(0.5 * sea.gravity as f64, 0.) * age;
+        let gap = fall * age * Sum(SIDE as f64 * SIDE as f64 * Q as f64, 0.) - level;
+        (gap, active)
+    }
+
+    // A raw minimum inside the zero band can hide a wet interval
+    // nearer a column with a much smaller error bound. Within a patch
+    // each absolute height and flux is fixed, each weight is quadratic
+    // and the remaining time is linear. Gap plus tolerance is therefore
+    // also cubic. Use its minimum only to bracket the unrounded root.
+    fn wet_sample(&self, sea: &Sea, left: f64, right: f64) -> Option<f64> {
+        let hz = HZ as f64 * sea.substeps as f64;
+        let age = (sea.tick - self.born - 1) as f64;
+        let width = (right - left) * 0.25;
+        let [a, b, c, d] = [0.5, 1.5, 2.5, 3.5].map(|i| {
+            let s = left + width * i;
+            let k = age + s;
+            let (value, active) = self.refined_gap(sea, k, Sum(s, 0.), hz);
+            value.0 + value.1 + 16. * f64::EPSILON * (self.motion_bound(sea, k, hz) + active)
+        });
+        let s = left + width * (0.5 + minimum(a, b, c, d));
+        (s > left && s < right && self.gap(sea, s) < 0.).then_some(s)
+    }
+
+    // A descending cubic can pass through zero with both derivatives
+    // zero. Rounding then moves a bisection result by the cube root
+    // of the gap error, enough to change the integer landing weights.
+    fn stationary_crossing(&self, sea: &Sea, left: Sum, right: Sum) -> Option<f64> {
+        let hz = HZ as f64 * sea.substeps as f64;
+        let age = (sea.tick - self.born - 1) as f64;
+        let mid = (right + left) * Sum(0.5, 0.);
+        let step = (right - left) * Sum(0.125, 0.);
+        // Interior samples avoid any ambiguity at a patch boundary.
+        // In u = (s-mid)/step, recover 48 times the coefficients of
+        // A*u³ + B*u² + C*u + D, retaining the low parts throughout.
+        let [w, x, y, z] = [-3., -1., 1., 3.].map(|u| {
+            let s = mid + step * Sum(u, 0.);
+            self.refined_gap(sea, age + s.0, s, hz).0
+        });
+        let a = (z - w) - (y - x) * Sum(3., 0.);
+        let b = ((z + w) - (y + x)) * Sum(3., 0.);
+        let c = (y - x) * Sum(24., 0.) - a;
+        let d = (y + x) * Sum(24., 0.) - b;
+        // At a nonbinary center, u = -4 is the exact boundary.
+        // Check A*(u+4)³ directly, allowing only the residual of
+        // compensated arithmetic. A rounded u may fall below -4.
+        if left.1 != 0. && a.0 < 0. && self.gap_at(sea, left, false) == 0. {
+            let error = 256. * f64::EPSILON * f64::EPSILON * d.0.abs();
+            if (b - a*Sum(12., 0.)).0.abs() <= error &&
+               (c - a*Sum(48., 0.)).0.abs() <= error &&
+               (d - a*Sum(64., 0.)).0.abs() <= error {
+                return Some(left.0);
+            }
+        }
+        // For A*(u-r)³, B² = 3AC and BC = 9AD. Require both
+        // identities. A small constant offset can move r substantially.
+        if a.0 >= 0. || (b*b - a*c*Sum(3., 0.)).0 != 0. || (b*c - a*d*Sum(9., 0.)).0 != 0. {
+            return None;
+        }
+        let u = -b.0 / (3. * a.0);
+        // A zero at a center cut was deferred by the preceding
+        // patch. Include that left endpoint if the cubic descends
+        // immediately. The right endpoint belongs to the next patch.
+        if !(-4.0..4.0).contains(&u) { return None; }
+        Some((mid + step * Sum(u, 0.)).0)
+    }
+
+    // At a fixed time bilinear interpolation is a convex combination.
+    // Keep the full column scale for roundoff even when the surface
+    // bound is small. A nearly cancelled height can have large fluxes.
+    fn above(&self, sea: &Sea, k: f64, hz: f64, limit: f64) -> bool {
+        let t = k / hz;
+        let rise = self.velocity[1] as f64 * t;
+        let fall = 0.5 * sea.gravity as f64 * t * t;
+        let scale = self.initial_height.abs() + rise.abs() + fall + 32768.;
+        self.initial_height + rise - fall - limit > 64. * f64::EPSILON * scale
+    }
+
+    fn above_ceiling(&self, sea: &Sea, k: f64, hz: f64) -> bool {
+        self.above(sea, k, hz, i32::MAX as f64 / Q as f64)
+    }
+
+    // Bound a repeated horizontal path more tightly when an unrelated
+    // crest defeats the whole-field test. In each slice the packet moves
+    // at most four cells per axis from the midpoint. Neither reflection
+    // nor clamping can increase that distance. Include the next column
+    // of the bilinear stencil and one extra for rounding at a center.
+    fn path_bounds(&self, sea: &Sea, cells: f64) -> (f64, f64) {
+        let n = sea.n;
+        let count = (cells / 8.).ceil() as usize;
+        let age = self.age_steps(sea) - 1.;
+        let (mut before, mut after) = (i64::MIN, i32::MIN);
+        for i in 0..count {
+            let k = age + (i as f64 + 0.5) / count as f64;
+            let anchor = self.patch(sea, k, false).cells[0];
+            let (x, z) = (anchor % n, anchor / n);
+            for row in z.saturating_sub(6)..=(z + 6).min(n - 1) {
+                for col in x.saturating_sub(6)..=(x + 6).min(n - 1) {
+                    let j = row * n + col;
+                    before = before.max(sea.wide[j]);
+                    after = after.max(sea.h[j]);
+                }
+            }
+        }
+        (before as f64 / Q as f64, after as f64 / Q as f64)
+    }
+
+    // Resolve a dry-to-wet bracket without the tolerance. A coarser
+    // upper bound biases westward landings at a weight tie.
+    fn entry(&self, sea: &Sea, mut left: f64, mut hi: f64) -> f64 {
+        for _ in 0..54 {
+            let mid = 0.5 * (left + hi);
+            if mid == left || mid == hi { break; }
+            if self.gap_at(sea, Sum(mid, 0.), false) >= 0.0 {
+                left = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        hi
+    }
+
+    // Split the path at column centers. Between centers the reflected,
+    // clamped x and z are affine. Bilinear interpolation of heights that
+    // vary linearly in time then makes the gap a cubic on each interval.
+    fn crossing(&self, sea: &Sea) -> Option<f64> {
+        let hz = HZ as f64 * sea.substeps as f64;
+        let steps = (sea.tick - self.born - 1) as f64;
+        let gap = |s| self.gap(sea, s);
+        let mut left = 0.0;
+        let mut boundary = Sum(left, 0.);
+        let mut start = gap(left);
+        if start < 0.0 {
+            return Some(steps);
+        }
+        if start == 0.0 { start = self.gap_at(sea, Sum(left, 0.), false); }
+        // The origin is a column center. Unfolding each reflection
+        // preserves the spacing of centers, including across a wall.
+        // Form each distance before dividing by speed. A long flight
+        // amplifies an early division error. At a sharp crest even the
+        // last bit of the center time can decide whether it gets wet.
+        let width = Sum(SIDE as f64 * hz, 0.);
+        let axis = |v: f32| {
+            let rate = v.abs() as f64 * sea.n as f64;
+            let travel = Sum(rate, 0.) * Sum(steps, 0.);
+            let mut first = Sum((travel.0 / width.0).floor(), 0.) * width - travel;
+            if first.0 <= 0. { first = first + width; }
+            move |i: usize| {
+                if rate == 0. { return Sum(2., 0.); }
+                let distance = first + Sum(i as f64 * width.0, 0.);
+                let t = distance.0 / rate;
+                Sum(t, (distance - Sum(rate, 0.) * Sum(t, 0.)).0 / rate)
+            }
+        };
+        let (x_cut, z_cut) = (axis(self.velocity[0]), axis(self.velocity[2]));
+        let (mut ix, mut iz) = (0, 0);
+        let mut pending = None;
+        let high_end = self.above_ceiling(sea, steps + 1., hz);
+        while left < 1.0 {
+            // A concave arc stays above the chord between its endpoints.
+            // A fast launch can clear the whole tank after just one cut.
+            if high_end && self.above_ceiling(sea, steps + left, hz) {
+                return None;
+            }
+            let (x, z) = (x_cut(ix), z_cut(iz));
+            let right = x.0.min(z.0).min(1.0);
+            let third = (right - left) / 3.0;
+            let cut = if right == 1.0 { Sum(1., 0.) } else if x.0 <= z.0 { x } else { z };
+            let end = self.gap_at(sea, cut, true);
+            // Fit the gap before applying the contact tolerance. Both
+            // interior samples may be within the zero band while the
+            // actual minimum between them is below it.
+            let one = self.gap_at(sea, Sum(left + third, 0.), false);
+            let two = self.gap_at(sea, Sum(right - third, 0.), false);
+            let last = if end == 0.0 { self.gap_at(sea, cut, false) } else { end };
+            // Four zero samples identify an entire coincident cubic.
+            // Remember when the packet first reached it. A subsequent
+            // dry patch can still turn this contact into a graze.
+            let tied = |s| {
+                let k = steps + s;
+                let (g, active) = self.refined_gap(sea, k, Sum(s, 0.), hz);
+                g.0.abs() <= 64. * f64::EPSILON * f64::EPSILON * (self.motion_bound(sea, k, hz) + active)
+            };
+            if start == 0. && last == 0. && tied(left + third) && tied(right - third) {
+                let root = *pending.get_or_insert(left);
+                if right == 1. { return Some(steps + root); }
+                if right == x.0 { ix += 1; }
+                if right == z.0 { iz += 1; }
+                left = right;
+                boundary = cut;
+                continue;
+            }
+            let low = minimum(start, one, two, last);
+            // A cubic has at most one interior minimum. Check it first
+            // even if the final sample is wet, to find the first return.
+            // A zero minimum can be an isolated graze. Require a
+            // negative gap beyond an interior root.
+            let trough = if low > 0.0 && low < 3.0 { gap(left + low * third) } else { f64::INFINITY };
+            let wet = if trough < 0.0 {
+                Some(left + low * third)
+            } else if trough == 0.0 || start < 0.0 || (end == 0.0 && last < 0.0) {
+                self.wet_sample(sea, left, right)
+            } else {
+                None
+            };
+            // A whole patch can lie below the surface but inside the
+            // tolerance. Keep the first raw entry until immersion is
+            // confirmed or a positive gap separates it from the next dip.
+            let confirmed = wet.is_some() || end < 0.;
+            // Contact at the end of the substep counts now, unless an
+            // earlier entry is still pending when the packet gets there.
+            let arrived = !confirmed && end == 0.0 && right == 1.0;
+            // A dip can also start and finish at exact center ties.
+            // Require a negative sample inside it before saving an entry.
+            let bottom = left + low * third;
+            let hidden = trough == 0. &&
+                self.gap_at(sea, Sum(bottom, 0.), false) < 0.;
+            if !confirmed && last > 0. {
+                pending = None;
+            } else if confirmed || last < 0. || hidden || pending.is_some() {
+                let hi = wet.unwrap_or(right);
+                let high = minimum(-start, -one, -two, -last);
+                let peak = left + high * third;
+                // A positive peak separates descents even if the first
+                // dip and the peak both lie inside the zero band.
+                if peak > left && peak < hi && self.gap_at(sea, Sum(peak, 0.), false) > 0.0 {
+                    left = peak;
+                    pending = None;
+                }
+                // If the packet only touches the surface from below
+                // later on, bisection at that exact zero would skip the
+                // first descent. Bracket it at the earlier raw minimum.
+                let hi = if hidden && left < bottom && bottom < hi { bottom } else { hi };
+                if confirmed {
+                    if let Some(root) = pending { return Some(steps + root); }
+                    if start >= 0. && end < 0. {
+                        let lo = if left == boundary.0 { boundary } else { Sum(left, 0.) };
+                        if let Some(root) = self.stationary_crossing(sea, lo, cut) {
+                            return Some(steps + root);
+                        }
+                    }
+                    return Some(steps + self.entry(sea, left, hi));
+                }
+                // A dip this small that is over by the end of the substep
+                // is a graze. Then only the contact at the end counts.
+                if pending.is_none() {
+                    if last < 0. || (hidden && bottom > left && !arrived) {
+                        pending = Some(self.entry(sea, left, hi));
+                    }
+                }
+            }
+            if arrived { return Some(steps + pending.unwrap_or(1.0)); }
+            if right == x.0 { ix += 1; }
+            if right == z.0 { iz += 1; }
+            left = right;
+            boundary = cut;
+            start = last;
+        }
+        None
+    }
+}
+
+// Leading value and its low-order residual. TwoSum recovers the error
+// of addition even when the addends nearly cancel.
+#[derive(Clone, Copy)]
+struct Sum(f64, f64);
+impl std::ops::Add for Sum {
+    type Output = Self;
+    fn add(self, b: Self) -> Self {
+        let s = self.0 + b.0;
+        let y = s - self.0;
+        let error = (self.0 - (s - y)) + (b.0 - y);
+        let tail = error + (self.1 + b.1);
+        let high = s + tail;
+        Sum(high, tail - (high - s))
+    }
+}
+impl std::ops::Sub for Sum {
+    type Output = Self;
+    fn sub(self, b: Self) -> Self { self + Sum(-b.0, -b.1) }
+}
+impl std::ops::Mul for Sum {
+    type Output = Self;
+    fn mul(self, b: Self) -> Self {
+        let p = self.0 * b.0;
+        let tail = self.0.mul_add(b.0, -p) + (self.0 * b.1 + self.1 * b.0);
+        let high = p + tail;
+        Sum(high, tail - (high - p))
+    }
+}
+
+// Locate the local minimum of a cubic from its values at 0, 1, 2, 3.
+// The derivative is a*t² + b*t + c. Take its upward crossing, using
+// the conjugate form when subtraction would lose precision.
+fn minimum(y0: f64, y1: f64, y2: f64, y3: f64) -> f64 {
+    let d1 = y1 - y0;
+    let d2 = (y2 - y1) - d1;
+    let d3 = (y3 - y2) - (y2 - y1) - d2;
+    let a = 0.5 * d3;
+    let b = d2 - d3;
+    let c = d1 - 0.5 * d2 + d3 / 3.0;
+    let disc = b * b - 4.0 * a * c;
+    if disc <= 0.0 {
+        return -1.0;
+    }
+    if b > 0.0 {
+        -2.0 * c / (b + disc.sqrt())
+    } else if a != 0.0 {
+        (disc.sqrt() - b) / (2.0 * a)
+    } else {
+        -1.0
+    }
+}
+
+// Zero normal flow at the walls. Mirror the path even on a long flight.
+fn reflect(x: f64) -> f64 {
+    let side = SIDE as f64;
+    if x.abs() <= 0.5 * side {
+        return x;
+    }
+    let phase = (x + 0.5 * side).rem_euclid(2.0 * side);
+    0.5 * side - (phase - side).abs()
+}
+
+fn flows(sea: &Sea, cell: usize) -> [i64; 4] {
+    let n = sea.n;
+    let west = if cell % n == 0 { 0 } else { sea.east[cell - 1] as i64 };
+    let north = if cell < n { 0 } else { sea.south[cell - n] as i64 };
+    let east = sea.east[cell] as i64;
+    let south = sea.south[cell] as i64;
+    [west, east, north, south]
+}
+
+// Start at the pre-debit height. The last change in height gives the
+// vertical velocity. The mean face flux gives the horizontal velocity
+// of a column of depth c²/g, where c is the wave speed.
+fn velocity(sea: &Sea, cell: usize) -> [f32; 3] {
+    let [west, east, north, south] = flows(sea, cell);
+    let dt = 1.0 / (HZ * sea.substeps as f32);
+    let scale = 0.5 * (SIDE / sea.n as f32) * sea.gravity / (Q * SPEED * SPEED * dt);
+    [
+        (west + east) as f32 * scale,
+        (west - east + north - south) as f32 * (HZ * sea.substeps as f32 / Q),
+        (north + south) as f32 * scale,
+    ]
+}
+
+struct Patch {
+    cells: [usize; 4],
+    scale: f64,
+    x: f64,
+    z: f64,
+}
+
+// Four double-precision epsilons at the scale of the unfolded path.
+fn snap(u: f64, scale: f64, span: f64) -> f64 {
+    let near = (u * 512.0 / scale).round() * (scale / 512.0);
+    if (near - u).abs() <= 4.0 * f64::EPSILON * span { near } else { u }
+}
+
+impl Patch {
+    fn new(n: usize, x: f64, z: f64) -> Self {
+        // Clamp to the outermost centers. Keep four distinct columns,
+        // giving zero weight to the inner neighbor at a wall.
+        let axis = |p: f64| {
+            let u = ((p + 0.5 * SIDE as f64) * n as f64 / SIDE as f64 - 0.5).clamp(0.0, (n - 1) as f64);
+            let i = (u as usize).min(n - 2);
+            (i, snap(u - i as f64, 1.0, n as f64))
+        };
+        Self::from_axes(n, 1.0, axis(x), axis(z))
+    }
+
+    fn from_axes(n: usize, scale: f64, (i, x): (usize, f64), (j, z): (usize, f64)) -> Self {
+        let k = j * n + i;
+        Self { cells: [k, k + 1, k + n, k + n + 1], scale, x, z }
+    }
+
+    // Before any landing, each column changed by exactly the net face
+    // flux. Interpolate between the two heights without copying the grid.
+    fn level_numerator(&self, sea: &Sea, fraction: f64, origin: f64) -> (f64, f64) {
+        let mut magnitude: f64 = 0.0;
+        let [a, b, c, d] = self.cells.map(|i| {
+            // Subtract the launch height before weighting. A large
+            // common offset can otherwise hide a small endpoint gap.
+            let h = sea.h[i] as f64 - origin * Q as f64;
+            if fraction == 1.0 {
+                magnitude = magnitude.max(h.abs());
+                return h;
+            }
+            let [west, east, north, south] = flows(sea, i);
+            let change = (1.0 - fraction) * (west - east + north - south) as f64;
+            magnitude = magnitude.max(h.abs() + change.abs());
+            h - change
+        });
+        // Combine both weighted rows before dividing to avoid rounding
+        // a nonbinary fraction of a cell at each interpolation.
+        let north = a * (self.scale - self.x) + b * self.x;
+        let south = c * (self.scale - self.x) + d * self.x;
+        (north * (self.scale - self.z) + south * self.z, magnitude * self.scale * self.scale)
+    }
+
+    fn deposit(&self, h: &mut [i32], amount: i32) -> Option<()> {
+        let weight = |f: f64| (256.0 * f / self.scale).round() as i64;
+        let parts = split(amount as i64, weight(self.x), weight(self.z));
+        // Check all four sums before writing any of them.
+        let mut updated = [0; 4];
+        for (k, &cell) in self.cells.iter().enumerate() {
+            updated[k] = h[cell].checked_add(i32::try_from(push(parts[k], 0)).ok()?)?;
+        }
+        for (k, &cell) in self.cells.iter().enumerate() {
+            h[cell] = updated[k];
+        }
+        Some(())
+    }
+}
+
+// Spray.antt: round the south share, then the east share of each row.
+// Each other share is the exact remainder. Even i32::MAX * 256 fits i64.
+fn split(q: i64, x: i64, z: i64) -> [i64; 4] {
+    let share = |amount: i64, weight: i64| (amount * weight + 128) / 256;
+    let south = share(q, z);
+    let north = q - south;
+    let ne = share(north, x);
+    let se = share(south, x);
+    [north - ne, ne, south - se, se]
+}
+
+#[derive(Default)]
+struct Spray {
+    slots: Vec<Packet>,
+    free: Vec<usize>,
+    serial: u64,
+    positions: Vec<[f32; 3]>,
+    pending: Vec<(f64, usize)>,
+    heads: Vec<usize>,
+    next: Vec<usize>,
+    ready: std::collections::BinaryHeap<std::cmp::Reverse<(usize, usize)>>,
+    has_flown: bool,
+}
+
+impl Spray {
+    fn reset(&mut self, capacity: usize) {
+        self.has_flown = false;
+        self.slots.clear();
+        self.slots.resize(capacity, Packet::default());
+        self.positions.resize(capacity, [0.0; 3]);
+        self.pending.clear();
+        self.pending.reserve(capacity);
+        self.heads.resize(capacity, usize::MAX);
+        self.next.resize(capacity, usize::MAX);
+        self.ready.clear();
+        self.ready.reserve(capacity);
+        self.free.clear();
+        self.free.extend((0..capacity).rev());
+        // Keep serial across resets so old tickets can never redeem new drops.
+    }
+
+    fn launch(&mut self, sea: &mut Sea, cell: usize, amount: i32) -> Option<u64> {
+        // Re-read the current height for each withdrawal, even on the same tick.
+        let h = *sea.h.get(cell)?;
+        if amount <= 0 || amount > h {
+            return None;
+        }
+        let &slot = self.free.last()?;
+        let serial = self.serial.checked_add(1)?;
+        let ticket = serial
+            .checked_mul(MAX_PACKETS as u64)?
+            .checked_add(slot as u64)?;
+        let debit = i32::try_from(pull(amount as i64, 0)).ok()?;
+        let credit = i32::try_from(push(amount as i64, 0)).ok()?;
+        self.slots[slot] = Packet {
+            ticket,
+            amount: credit,
+            born: sea.tick,
+            source: cell,
+            initial_height: h as f64 / Q as f64,
+            velocity: velocity(sea, cell),
+            ..Packet::default()
+        };
+        sea.h[cell] += debit;
+        self.free.pop();
+        self.serial = serial;
+        Some(ticket)
+    }
+
+    fn substep(&mut self, sea: &mut Sea) {
+        sea.substep();
+        if self.slots.len() == self.free.len() {
+            return;
+        }
+        // Only scan the field when fast flights would already visit
+        // many patches. Each crossing test costs far more than a max.
+        let hz = HZ as f64 * sea.substeps as f64;
+        let mut budget = sea.h.len() as f64 / 64.;
+        let mut bounds = None;
+        let mut previous_path = None;
+        let mut nearby = None;
+        for p in &mut self.slots {
+            if p.ticket != 0 && p.contact_step.is_none() {
+                let speed = (p.velocity[0] as f64).abs() + (p.velocity[2] as f64).abs();
+                let cells = speed * sea.n as f64 / (SIDE as f64 * hz);
+                if cells >= 4. { budget -= cells; }
+                if budget <= 0. {
+                    let (before, after) = *bounds.get_or_insert_with(|| {
+                        // The frozen head includes only nonnegative pressure
+                        // on top of the starting heights. No credits yet.
+                        let a = *sea.wide.iter().max().unwrap() as f64;
+                        let b = *sea.h.iter().max().unwrap() as f64;
+                        (a / Q as f64, b / Q as f64)
+                    });
+                    // The wave stays below the line joining the two
+                    // bounds. The packet stays above its own chord.
+                    let k = p.age_steps(sea);
+                    let clear = |before, after| {
+                        p.above(sea, k - 1., hz, before) && p.above(sea, k, hz, after)
+                    };
+                    if clear(before, after) { continue; }
+                    // With a u32 clock and at most 2^15 cells per step,
+                    // the unfolded displacement is at most 2^47 cells.
+                    // Even rounding the time and product loses <1 cell.
+                    if (8.0..=32768.0).contains(&cells) {
+                        let path = (p.source, p.born, p.velocity[0], p.velocity[2]);
+                        if previous_path == Some(path) {
+                            let (a, b) = *nearby.get_or_insert_with(|| p.path_bounds(sea, cells));
+                            if clear(a, b) { continue; }
+                        } else {
+                            previous_path = Some(path);
+                            nearby = None;
+                        }
+                    }
+                }
+                p.contact_step = p.crossing(sea);
+            }
+        }
+
+        // Each crossing saw the same wave. Only now change the columns.
+        let mut changed = false;
+        for slot in 0..self.slots.len() {
+            let p = &self.slots[slot];
+            if p.ticket != 0 {
+                if let Some(k) = p.contact_step {
+                    changed |= self.credit(sea, slot, k);
+                }
+            }
+        }
+        if changed {
+            self.cascade(sea);
+        }
+        self.has_flown = self.slots.len() != self.free.len();
+    }
+
+    fn credit(&mut self, sea: &mut Sea, slot: usize, k: f64) -> bool {
+        let p = &mut self.slots[slot];
+        p.contact_step = Some(k);
+        let patch = p.patch(sea, k, true);
+        if patch.deposit(&mut sea.h, p.amount).is_none() {
+            // On overflow keep the original contact point for retry.
+            return false;
+        }
+        p.landed = p.ticket;
+        p.ticket = 0;
+        p.amount = 0;
+        self.free.push(slot);
+        true
+    }
+
+    // A credit can catch a second packet at this substep boundary. If
+    // that happens, process the smallest gaps first so even a full stack
+    // of drops from one column can return in a single bottom-up pass.
+    fn cascade(&mut self, sea: &mut Sea) -> usize {
+        self.pending.clear();
+        let mut wet = false;
+        for (slot, p) in self.slots.iter().enumerate() {
+            if p.ticket != 0 && p.contact_step.is_none() && p.born < sea.tick {
+                let g = p.gap(sea, 1.0);
+                wet |= g <= 0.0;
+                self.pending.push((g, slot));
+            }
+        }
+        if !wet {
+            return 0;
+        }
+        self.pending.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut passes = 0;
+        while !self.pending.is_empty() {
+            let mut dry = 0;
+            let mut changed = false;
+            passes += 1;
+            for i in 0..self.pending.len() {
+                let (g, slot) = self.pending[i];
+                let p = &self.slots[slot];
+                if p.gap(sea, 1.0) <= 0.0 {
+                    changed |= self.credit(sea, slot, p.age_steps(sea));
+                } else {
+                    self.pending[dry] = (g, slot);
+                    dry += 1;
+                }
+            }
+            if !changed {
+                break;
+            }
+            // At different positions a later credit may have reached a
+            // drop we already passed. Revisit only the surviving drops.
+            self.pending.truncate(dry);
+            if passes == 2 && dry >= 128 {
+                return passes + self.cascade_remaining(sea);
+            }
+        }
+        passes
+    }
+
+    // A long chain can catch just one more drop per pass. Keep the
+    // original sorted order, skipping dry drops whose water is unchanged.
+    fn cascade_remaining(&mut self, sea: &mut Sea) -> usize {
+        use std::cmp::Reverse;
+        self.heads.fill(usize::MAX);
+        for rank in 0..self.pending.len() {
+            self.ready.push(Reverse((1, rank)));
+        }
+        let mut active = self.pending.len();
+        let mut passes = 1;
+        let mut last_credit = 0;
+        let n = sea.n;
+        let buckets = self.heads.len();
+        while let Some(Reverse((pass, rank))) = self.ready.pop() {
+            passes = pass;
+            let slot = self.pending[rank].1;
+            let p = &self.slots[slot];
+            let k = p.age_steps(sea);
+            let origin = p.patch(sea, k, false).cells[0];
+            if p.gap(sea, 1.) > 0. {
+                // A rank is either queued or on exactly one waiting list.
+                // Hash collisions only schedule extra gap checks.
+                let bucket = origin % buckets;
+                self.next[rank] = self.heads[bucket];
+                self.heads[bucket] = rank;
+                continue;
+            }
+            active -= 1;
+            if !self.credit(sea, slot, k) {
+                continue;
+            }
+            last_credit = pass;
+            // The credited 2x2 patch can overlap origins one cell away.
+            // Allow one more for the center correction in refined_gap.
+            let (x, z) = (origin % n, origin / n);
+            for j in z.saturating_sub(2)..=(z + 2).min(n - 1) {
+                for i in x.saturating_sub(2)..=(x + 2).min(n - 1) {
+                    let bucket = (j * n + i) % buckets;
+                    let mut r = std::mem::replace(&mut self.heads[bucket], usize::MAX);
+                    while r != usize::MAX {
+                        // Earlier ranks have already had this pass's turn.
+                        self.ready.push(Reverse((pass + usize::from(r < rank), r)));
+                        r = self.next[r];
+                    }
+                }
+            }
+        }
+        // Count the final unchanged pass even if every check was skipped.
+        passes.max(last_credit + usize::from(active != 0))
+    }
+
+    fn land(&mut self, h: &mut i32, ticket: u64) -> Option<()> {
+        let slot = (ticket % MAX_PACKETS as u64) as usize;
+        let packet = self.slots.get_mut(slot)?;
+        if ticket == 0 || packet.ticket != ticket {
+            return None;
+        }
+        let credit = i32::try_from(push(packet.amount as i64, 0)).ok()?;
+        // Leave the packet airborne if this destination cannot hold it.
+        *h = h.checked_add(credit)?;
+        *packet = Packet::default();
+        self.free.push(slot);
+        Some(())
+    }
+}
+
+thread_local! { static SPRAY: RefCell<Spray> = RefCell::new(Spray::default()); }
+
+// Allocate once, before the host takes a view of the Wasm height buffer.
+#[no_mangle]
+pub fn init_spray(n: usize, radius: f32, x: f32, gravity: f32, capacity: usize) -> bool {
+    if !(1..=MAX_PACKETS).contains(&capacity) || !init_tank(n, radius, x, gravity, true) {
+        return false;
+    }
+    SPRAY.with(|s| s.borrow_mut().reset(capacity));
+    true
+}
+
+#[no_mangle]
+pub fn launch(cell: usize, amount: i32) -> u64 {
+    SEA.with(|s| {
+        let mut state = s.borrow_mut();
+        let sea = state.as_mut()?;
+        SPRAY.with(|p| p.borrow_mut().launch(sea, cell, amount))
+    })
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub fn land(cell: usize, ticket: u64) -> bool {
+    SEA.with(|s| {
+        let mut state = s.borrow_mut();
+        let sea = state.as_mut()?;
+        SPRAY.with(|p| {
+            let mut spray = p.borrow_mut();
+            spray.land(sea.h.get_mut(cell)?, ticket)?;
+            // Preserve manual batches of just-issued tickets. Packets
+            // already in flight can be caught by this credit right now.
+            if spray.has_flown {
+                spray.cascade(sea);
+                spray.has_flown = spray.slots.len() != spray.free.len();
+            }
+            Some(())
+        })
+    })
+    .is_some()
+}
+
+// Measure the packets themselves. No cached counter can mask an overwritten slot.
+#[no_mangle]
+pub fn airborne() -> i64 {
+    SPRAY.with(|s| s.borrow().slots.iter().map(|p| p.amount as i64).sum())
+}
+
+#[no_mangle]
+pub fn takeoff(ticket: u64, axis: usize) -> f32 {
+    SPRAY.with(|s| {
+        let spray = s.borrow();
+        let p = spray.slots.get((ticket % MAX_PACKETS as u64) as usize)?;
+        if ticket == 0 || ticket != p.ticket {
+            return None;
+        }
+        p.velocity.get(axis).copied()
+    })
+    .unwrap_or(f32::NAN)
+}
+
+// The flight trace can inspect a successful return until the slot is
+// reused. This does not make the ticket redeemable again.
+#[no_mangle]
+pub fn landing(ticket: u64, field: usize) -> f64 {
+    SPRAY.with(|s| {
+        let spray = s.borrow();
+        let p = spray.slots.get((ticket % MAX_PACKETS as u64) as usize)?;
+        if ticket == 0 || ticket != p.landed {
+            return None;
+        }
+        let k = p.contact_step?;
+        SEA.with(|s| {
+            let state = s.borrow();
+            let sea = state.as_ref()?;
+            let t = k / (HZ as f64 * sea.substeps as f64);
+            if field == 3 { Some(t) } else { p.at(sea, t).get(field).copied() }
+        })
+    })
+    .unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub fn spray_count() -> usize {
+    SPRAY.with(|s| {
+        let spray = s.borrow();
+        spray.slots.len() - spray.free.len()
+    })
+}
+
+// Compact only for the renderer. The draw rate never advances a packet.
+#[no_mangle]
+pub fn spray_positions() -> *const [f32; 3] {
+    SEA.with(|s| {
+        let state = s.borrow();
+        SPRAY.with(|p| {
+            let mut spray = p.borrow_mut();
+            let Spray { slots, positions, .. } = &mut *spray;
+            if let Some(sea) = state.as_ref() {
+                let live = slots.iter().filter(|p| p.ticket != 0);
+                for (dst, packet) in positions.iter_mut().zip(live) {
+                    let k = packet.contact_step.unwrap_or_else(|| packet.age_steps(sea));
+                    let t = k / (HZ as f64 * sea.substeps as f64);
+                    *dst = packet.at(sea, t).map(|x| x as f32);
+                }
+            }
+            positions.as_ptr()
+        })
+    })
+}
+
+#[test]
+fn landing_at_a_tie_wall_or_corner() {
+    assert_eq!(reflect(25.0), 23.0);
+    assert_eq!(reflect(-121.0), -23.0);
+    for (x, z, expected) in [
+        (0.0, 0.0, [1, 1, 1, 2]),
+        (24.0, 0.0, [0, 2, 0, 3]),
+        (0.0, -24.0, [2, 3, 0, 0]),
+        (-24.0, -24.0, [5, 0, 0, 0]),
+        (24.0, -24.0, [0, 5, 0, 0]),
+        (-24.0, 24.0, [0, 0, 5, 0]),
+        (24.0, 24.0, [0, 0, 0, 5]),
+    ] {
+        let patch = Patch::new(96, x, z);
+        let mut h = vec![0; 96 * 96];
+        patch.deposit(&mut h, 5).unwrap();
+        assert_eq!(patch.cells.map(|i| h[i]), expected);
+    }
+    // Half a weight unit inward from either outer column center.
+    for (x, expected) in [
+        (-23.87451171875, [1020, 4, 0, 0]),
+        (23.87451171875, [0, 1024, 0, 0]),
+    ] {
+        let patch = Patch::new(192, x, -24.0);
+        let mut h = vec![0; 192 * 192];
+        patch.deposit(&mut h, 1024).unwrap();
+        assert_eq!(patch.cells.map(|i| h[i]), expected);
+    }
+    let patch = Patch::new(96, 0.0, 0.0);
+    for cell in patch.cells {
+        let mut h = vec![0; 96 * 96];
+        h[cell] = i32::MAX;
+        let before = h.clone();
+        assert_eq!(patch.deposit(&mut h, 5), None);
+        assert_eq!(h, before);
+    }
+}
+
+#[test]
+fn first_crossing_between_dry_samples() {
+    let mut sea = Sea::tank(96, 0.0, 0.0, 16.0, true);
+    let c = 48 * 96 + 48;
+    // The packet moves just 0.16 cells in this step. The neighboring
+    // crest recedes before the end of the step, after intercepting it.
+    sea.east[c - 1..=c + 1].fill(65536);
+    sea.h[c - 1..=c + 2].copy_from_slice(&[-3600, 64, 3600, -115200]);
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 64).unwrap();
+    let packet = spray.slots[0];
+    sea.substep();
+    let gap = |t| {
+        let [x, y, z] = packet.at(&sea, t / 120.0);
+        y - Patch::new(sea.n, x, z).level_numerator(&sea, t, 0.0).0 / Q as f64
+    };
+    assert!(gap(0.0) > 0.0 && gap(0.5) < 0.0 && gap(1.0) > 0.0);
+    let hit = packet.crossing(&sea).unwrap();
+    assert!(hit > 0.0 && hit < 0.5 && gap(hit).abs() < 1e-9);
+}
+
+#[test]
+fn gravity_sets_the_landing_time_and_shares_on_flat_water() {
+    let mut sea = Sea::tank(96, 0.0, 0.0, 16.0, true);
+    let c = 48 * 96 + 48;
+    sea.east[c - 1..=c + 1].fill(65536);
+    sea.h[c] = 16;
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 16).unwrap();
+    let packet = spray.slots[0];
+    sea.substep();
+    let expected = (2.0 * 16.0 / 65536.0 / 16.0_f64).sqrt();
+    assert!((packet.crossing(&sea).unwrap() / 120.0 - expected).abs() < 1e-10);
+    // At 9.6 units/s the drop travels 0.106 cells before it hits.
+    // Linear interpolation of the endpoint gaps would give only 0.070.
+    let mut other = Sea::tank(96, 0.0, 0.0, 16.0, true);
+    other.east[c - 1..=c + 1].fill(65536);
+    spray.substep(&mut other);
+    assert_eq!(&other.h[c..=c + 1], &[14, 2]);
+}
+
+#[test]
+fn stationary_packet_lands_on_its_column_center() {
+    let mut sea = Sea::tank(100, 0.0, 0.0, 16.0, true);
+    // The adjacent -1 does not drive any integer face flow. The height
+    // over the center of cell 1 is exactly zero after the withdrawal.
+    sea.h[..8193].fill(-1);
+    sea.h[1] = 8192;
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, 1, 8192).unwrap();
+    for _ in 0..15 {
+        spray.substep(&mut sea);
+    }
+    assert_eq!(spray.slots[0].contact_step, Some(15.0));
+    assert_eq!(sea.h[1], 8192);
+}
+
+#[test]
+fn flat_water_arrival_at_half_a_weight_unit() {
+    for sign in [-1.0, 1.0] {
+        let mut sea = Sea::tank(64, 0.0, 0.0, 24.5, true);
+        let c = 32 * 64 + 32;
+        sea.h[c] = 256;
+        let mut spray = Spray::default();
+        spray.reset(1);
+        spray.launch(&mut sea, c, 256).unwrap();
+        // Free fall ends at 1/56 seconds, exactly 21/512 cell away.
+        spray.slots[0].velocity[0] = sign * 441.0 / 256.0;
+        for _ in 0..3 {
+            spray.substep(&mut sea);
+        }
+        assert!((spray.slots[0].contact_step.unwrap() / 120.0 - 1.0 / 56.0).abs() < 1e-15);
+        let expected = if sign < 0.0 { [10, 246, 0] } else { [0, 245, 11] };
+        assert_eq!(sea.h[c - 1..=c + 1], expected);
+    }
+}
+
+#[test]
+fn one_credit_catches_a_full_stack_in_one_pass() {
+    let mut sea = Sea::tank(96, 0.0, 0.0, 16.0, true);
+    let mut spray = Spray::default();
+    spray.reset(MAX_PACKETS);
+    sea.h[200] = 32 * MAX_PACKETS as i32;
+    for _ in 0..MAX_PACKETS {
+        spray.launch(&mut sea, 200, 32).unwrap();
+    }
+    sea.substep();
+    let low = MAX_PACKETS - 1;
+    let first = spray.slots[low].crossing(&sea).unwrap();
+    assert!(spray.slots[low - 1].crossing(&sea).is_none());
+    assert!(spray.credit(&mut sea, low, first));
+    assert_eq!(spray.cascade(&mut sea), 1);
+    assert_eq!(sea.h[200], 32 * MAX_PACKETS as i32);
+    assert_eq!(spray.free.len(), MAX_PACKETS);
+}
+
+#[test]
+fn a_return_catches_a_chain_in_reverse_order() {
+    let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+    let mut spray = Spray::default();
+    let count = 256;
+    spray.reset(count);
+    let capacity = spray.ready.capacity();
+    let cell = |i: usize| {
+        let (row, col) = (i / 64, i % 64);
+        (row + 3) * 96 + 3 + if row % 2 == 0 { col } else { 63 - col }
+    };
+    let mut tickets = Vec::new();
+    for i in 0..count {
+        let src = cell(i);
+        let amount = if i == 0 { 32 } else { 40 };
+        sea.h[src] = amount;
+        tickets.push(spray.launch(&mut sea, src, amount).unwrap());
+        if i == 0 { continue; }
+        // Gravity costs 32 units. Each midpoint clears the flat wave
+        // by just over 8 until a credit of 20 lifts it by 10.
+        let prev = cell(i - 1);
+        spray.slots[i].velocity = [
+            30. * ((prev % 96) as f32 - (src % 96) as f32),
+            (count - i) as f32 * (120. / (8192. * 65536.)),
+            30. * ((prev / 96) as f32 - (src / 96) as f32),
+        ];
+    }
+    spray.substep(&mut sea);
+    assert_eq!(spray.free.len(), count);
+    assert_eq!(spray.ready.capacity(), capacity);
+    for (i, ticket) in tickets.into_iter().enumerate() {
+        assert_eq!(spray.free[i], i);
+        assert_eq!(spray.slots[i].landed, ticket);
+        assert_eq!(sea.h[cell(i)], if i == 0 { 52 } else if i + 1 == count { 20 } else { 40 });
+    }
+}
+
+#[test]
+fn exact_contact_at_a_nonbinary_time() {
+    let mut sea = Sea::tank(192, 0.0, 0.0, 25.0, true);
+    let mut spray = Spray::default();
+    spray.reset(1);
+    // 270848 / 65536 = (25/2) * (69/120)² exactly.
+    sea.h[500] = 270848;
+    spray.launch(&mut sea, 500, 270848).unwrap();
+    for _ in 0..68 {
+        spray.substep(&mut sea);
+    }
+    assert_eq!(sea.h[500], 0);
+    spray.substep(&mut sea);
+    assert_eq!(sea.h[500], 270848);
+    assert_eq!(spray.slots[0].contact_step, Some(69.0));
+}
+
+#[test]
+fn narrow_interception_between_reference_samples() {
+    // A static bilinear patch. Moving one cell on each axis in one step
+    // gives 66560*s - 65568*s² units of water height. The drop falls
+    // 32*s² units, so the gap is (256*s - 130)² - 1.
+    let mut sea = Sea::tank(96, 0.0, 0.0, 14.0625, true);
+    let c = 48 * 96 + 48;
+    sea.h[c + 1] = 33280;
+    sea.h[c + 96] = 33280;
+    sea.h[c + 97] = 992;
+    sea.tick = 1;
+    let p = Packet {
+        source: c,
+        initial_height: 16899.0 / 65536.0,
+        velocity: [60.0, 0.0, 60.0],
+        ..Packet::default()
+    };
+    assert!((0..=64).all(|i| p.gap(&sea, i as f64 / 64.0) > 0.0));
+    assert!((p.crossing(&sea).unwrap() - 129.0 / 256.0).abs() < 1e-11);
+}
+
+#[test]
+fn exact_impact_on_a_sloping_patch() {
+    let mut sea = Sea::tank(80, 0.0, 0.0, 12.3046875, true);
+    let c = 3205;
+    sea.h[c] = 65;
+    sea.h[c - 80] = 5200;
+    sea.h[c - 79] = -207180;
+    sea.east[c - 1..=c + 1].fill(8192);
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 65).unwrap();
+    // Travel 63/4096 cells over a gap of 65 - 100s + 35s² units.
+    spray.substep(&mut sea);
+    assert_eq!(spray.slots[0].contact_step, Some(1.0));
+    assert_eq!(&sea.h[c..=c + 1], &[164, -3995]);
+}
+
+#[test]
+fn exact_step_on_a_fractional_cell() {
+    let mut sea = Sea::tank(96, 0.0, 0.0, 14.0625, true);
+    let c = 48 * 96 + 48;
+    sea.h[c] = 39;
+    sea.h[c + 9] = 10;
+    sea.east[c - 1..=c + 9].fill(4054494);
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 39).unwrap();
+    // At one step the drop has fallen 32 units and moved 8.7 cells.
+    // The water under it is exactly 7 units high.
+    assert_eq!(spray.slots[0].velocity, [522., 0., 0.]);
+    spray.substep(&mut sea);
+    assert_eq!(&sea.h[c + 8..=c + 9], &[12, 37]);
+    assert_eq!(spray.free.len(), 1);
+}
+
+#[test]
+fn reflected_tie_after_31_steps() {
+    // 30752 = 32 * 31². Each step travels 17 or 18 cells west less
+    // 1/512 cell. Both landings have east weight 16 after reflection.
+    for (vx, col) in [(-1019.8828125, 81), (-1079.8828125, 50)] {
+        let mut sea = Sea::tank(96, 0.0, 0.0, 14.0625, true);
+        let row = 48 * 96;
+        sea.h[row + 32] = 30752;
+        let mut spray = Spray::default();
+        spray.reset(1);
+        spray.launch(&mut sea, row + 32, 30752).unwrap();
+        spray.slots[0].velocity[0] = vx;
+        for _ in 0..31 {
+            spray.substep(&mut sea);
+        }
+        assert_eq!(&sea.h[row + col..=row + col + 1], &[28830, 1922]);
+    }
+}
+
+#[test]
+fn steep_patch_with_large_offset() {
+    let mut sea = Sea::tank(96, 0.0, 0.0, 14.0625, true);
+    let c = 48 * 96 + 48;
+    sea.h[c] = 95443852;
+    sea.h[c + 1] = -30385268;
+    sea.tick = 1;
+    // The level is 95443852 - 135s. The gap is 32(1 - s²) in height units.
+    let p = Packet {
+        source: c,
+        initial_height: (95443852. + 32.) / 65536.,
+        velocity: [135./2097152., -135.*120./65536., 0.],
+        ..Packet::default()
+    };
+    assert_eq!(p.gap(&sea, 1.), 0.);
+    assert!((p.crossing(&sea).unwrap() - 1.).abs() < 1e-13);
+}
+
+#[test]
+fn fractional_water_height_at_first_step() {
+    let mut sea = Sea::tank(96, 0., 0., 18.75, true);
+    let c = 48 * 96 + 48;
+    sea.h.fill(4096);
+    sea.h[c] = 4139;
+    sea.h[c + 8] = 4097;
+    sea.east[c - 1..=c + 8].fill(2563186);
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 43).unwrap();
+    assert_eq!(spray.slots[0].velocity, [440., 0., 0.]);
+    spray.substep(&mut sea);
+    assert_eq!(&sea.h[c + 7..=c + 8], &[4125, 4111]);
+}
+
+#[test]
+fn reflected_tie_at_nonbinary_time() {
+    let mut sea = Sea::tank(96, 0., 0., 24.5, true);
+    let c = 48 * 96 + 48;
+    sea.h[c] = 409600;
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 409600).unwrap();
+    // At 5/7 s the displacement is ten periods plus 5/512 cell.
+    spray.slots[0].velocity[0] = 1376263. / 1024.;
+    for _ in 0..86 {
+        spray.substep(&mut sea);
+    }
+    assert!((spray.slots[0].contact_step.unwrap() / 120. - 5./7.).abs() < 1e-14);
+    assert_eq!(&sea.h[c..=c + 1], &[404800, 4800]);
+}
+
+#[test]
+fn two_thirds_endpoint() {
+    let mut sea = Sea::tank(96, 0., 0., 14.6484375, true);
+    let c = 48 * 96 + 48;
+    sea.h.fill(4096);
+    sea.h[c] = 4130;
+    sea.h[c + 6] = 4098;
+    sea.east[c - 1..=c + 6].fill(2386093);
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 34).unwrap();
+    assert_eq!(spray.slots[0].velocity, [320., 0., 0.]);
+    spray.substep(&mut sea);
+    assert_eq!(&sea.h[c + 5..=c + 6], &[4119, 4109]);
+}
+
+#[test]
+fn a_tangent_precedes_a_downward_crossing() {
+    let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+    let c = 48 * 96 + 48;
+    sea.h[c + 1] = 1800;
+    sea.h[c + 96] = 1800;
+    sea.h[c + 97] = -18;
+    sea.h[c + 194] = 9000;
+    sea.tick = 1;
+    let p = Packet {
+        source: c,
+        initial_height: 900. / 65536.,
+        velocity: [80., 0., 80.],
+        ..Packet::default()
+    };
+    // The first gap (80s - 30)² only touches zero. In the next
+    // square the gap is 900 - 72u - 9000u² with u = 4s/3 - 1.
+    let u = ((72.0_f64.powi(2) + 4.*900.*9000.).sqrt() - 72.) / 18000.;
+    let t = p.crossing(&sea).unwrap();
+    assert!((t - 0.75 * (1. + u)).abs() < 1e-12, "crossing at {t}");
+}
+
+#[test]
+fn moving_packets_stay_on_the_corner_in_both_wall_strips() {
+    for (c, sign) in [(0, -1.), (96*96 - 1, 1.)] {
+        let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+        sea.h[c] = 32;
+        let mut spray = Spray::default();
+        spray.reset(1);
+        spray.launch(&mut sea, c, 32).unwrap();
+        // At one step, x moved a quarter cell toward a wall, z moved
+        // three quarters and reflected. Both clamp to the outer center.
+        spray.slots[0].velocity = [sign * 15., 0., sign * 45.];
+        spray.substep(&mut sea);
+        assert_eq!(sea.h[c], 32);
+        assert_eq!(spray.free.len(), 1);
+    }
+}
+
+#[test]
+fn moving_retry_keeps_its_first_four_credits() {
+    let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+    let c = 48 * 96 + 48;
+    sea.h[c] = 32;
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 32).unwrap();
+    spray.slots[0].velocity = [15., 0., 45.];
+    sea.tick = 1;
+    let k = spray.slots[0].crossing(&sea).unwrap();
+    sea.h[c + 97] = i32::MAX;
+    assert!(!spray.credit(&mut sea, 0, k));
+    sea.h[c + 97] = 0;
+    assert!(sea.h.iter().all(|&h| h == 0));
+    spray.substep(&mut sea);
+    assert_eq!(spray.slots[0].contact_step, Some(1.));
+    assert_eq!([c, c+1, c+96, c+97].map(|i| sea.h[i]), [6, 2, 18, 6]);
+}
+
+#[test]
+fn grazing_a_small_saddle_does_not_launch_a_return() {
+    let mut sea = Sea::tank(96, 0., 0., 14.501953125, true);
+    let c = 48 * 96 + 48;
+    sea.h[c + 1] = 8;
+    sea.h[c + 96] = 8;
+    sea.h[c + 97] = -64;
+    sea.tick = 1;
+    let p = Packet {
+        source: c,
+        initial_height: 3. / 65536.,
+        velocity: [45., 0., 45.],
+        ..Packet::default()
+    };
+    // The gap is 3(1 - 2s)², never negative.
+    assert_eq!(p.crossing(&sea), None);
+}
+
+#[test]
+fn diagonal_endpoint_over_opposite_slopes() {
+    let mut sea = Sea::tank(128, 0., 0., 14.0625, true);
+    for j in 0..128 {
+        for i in 0..128 {
+            let k = j * 128 + i;
+            sea.h[k] = (i as i32 - j as i32) * 1048584;
+            if i < 127 { sea.east[k] = 128; }
+            if j < 127 { sea.south[k] = 128; }
+        }
+    }
+    // Both horizontal velocities are equal. Along the diagonal the
+    // surface is zero and the packet falls 32 units in one substep.
+    let c = 64 * 128 + 64;
+    sea.h[c] = 32;
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 32).unwrap();
+    spray.substep(&mut sea);
+    assert_eq!(spray.slots[0].contact_step, Some(1.));
+    assert_eq!(sea.h[c], 32);
+}
+
+#[test]
+fn receding_crest_just_before_the_end_of_the_step() {
+    let mut sea = Sea::tank(96, 0., 0., 225. * 16385. / 262144., true);
+    let c = 48 * 96 + 48;
+    sea.tick = 1;
+    sea.h.fill(65536);
+    sea.h[c..=c + 8].fill(0);
+    sea.south[c + 9 - 96] = -65540;
+    let p = Packet {
+        source: c,
+        initial_height: 1.,
+        velocity: [540. * 16385. / 16384., 3840. / 65536., 0.],
+        ..Packet::default()
+    };
+    // At 16384/16385 both the arc and the ninth column are exactly
+    // one unit high. The gap is positive on either side of the cut.
+    for lift in [-1, 0, 1] {
+        sea.h[c + 9] = 65532 + lift;
+        let contact = p.crossing(&sea);
+        if lift == 1 {
+            assert!(contact.unwrap() < 16384. / 16385.);
+        } else {
+            assert_eq!(contact, None);
+        }
+    }
+}
+
+#[test]
+fn exact_return_at_the_highest_possible_water_level() {
+    let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+    sea.h.fill(i32::MAX);
+    // Height above the ceiling is -3 + 97k - 32k² in column units.
+    let p = Packet {
+        source: 48 * 96 + 48,
+        initial_height: (i32::MAX as f64 - 3.) / 65536.,
+        velocity: [-23040., 97. * 120. / 65536., 23040.],
+        ..Packet::default()
+    };
+    sea.tick = 2;
+    assert!(p.above_ceiling(&sea, 1., 120.) && p.above_ceiling(&sea, 2., 120.));
+    assert_eq!(p.crossing(&sea), None);
+    sea.tick = 3;
+    assert!(!p.above_ceiling(&sea, 3., 120.));
+    assert_eq!(p.crossing(&sea), Some(3.));
+}
+
+#[test]
+fn wet_interval_between_two_near_zero_samples() {
+    let mut sea = Sea::tank(96, 0., 0., 15.8203125, true);
+    let mut spray = Spray::default();
+    spray.reset(1);
+    let c = 48 * 96 + 48;
+    sea.h[c] = 64;
+    let ticket = spray.launch(&mut sea, c, 64).unwrap();
+    spray.slots[0].velocity = [120., 29296.875, 60. * 81. / 67108864.];
+    sea.tick = 1;
+    for row in 0..2 {
+        for i in 0..3 {
+            let j = c + row * 96 + i;
+            let tip = i32::from(row == 1 && i == 2);
+            let inflow = 16_000_000 - 18 * i as i32 - tip;
+            sea.h[j] = [0, 64, 64][i] + tip + inflow;
+            if row == 0 { sea.south[j - 96] = inflow; } else { sea.south[j] = -inflow; }
+        }
+    }
+    // Past the middle center the gap in column units is
+    // -(81 / 2^26) s (2s - 1) (1 - s). Only its interior dips
+    // below the tolerance, before the exact endpoint contact.
+    let p = spray.slots[0];
+    assert_eq!(p.gap(&sea, 2. / 3.), 0.);
+    assert_eq!(p.gap(&sea, 5. / 6.), 0.);
+    assert!(p.gap(&sea, 0.8) < 0.);
+    let k = p.crossing(&sea).unwrap();
+    assert!((k - 0.5).abs() <= 1e-12);
+    let mut expected = sea.h.clone();
+    expected[c + 1] += 64;
+    assert!(spray.credit(&mut sea, 0, k));
+    assert_eq!(spray.slots[0].landed, ticket);
+    assert_eq!(sea.h, expected);
+}
+
+#[test]
+fn touches_the_surface_from_below() {
+    for separate in [false, true] {
+        let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+        let mut spray = Spray::default();
+        spray.reset(1);
+        let c = 48 * 96 + 48;
+        sea.h[c] = 1;
+        spray.launch(&mut sea, c, 1).unwrap();
+        let drift = f32::from_bits(1.875_f32.to_bits() - u32::from(separate));
+        spray.slots[0].velocity = [60., 245760., drift];
+        sea.tick = 1;
+        let d = 1 << 27;
+        for (i, start, inflow) in [(0, 0, d), (1, 6, d-44), (96, 1, d), (97, 3, d+216)] {
+            sea.h[c+i] = start + inflow;
+            if i < 96 { sea.south[c+i-96] = inflow; } else { sea.south[c+i] = -inflow; }
+        }
+        // The exact gap is (1-2s)²(1-65s/32). The first dip is within
+        // tolerance, but there is no positive gap at the later touch.
+        // One ulp less drift lets the packet emerge between descents.
+        let p = spray.slots[0];
+        assert_eq!(p.gap(&sea, 0.5), 0.);
+        assert_eq!(p.gap_at(&sea, Sum(0.5, 0.), false) > 0., separate);
+        let k = p.crossing(&sea).unwrap();
+        let mut expected = sea.h.clone();
+        expected[c + usize::from(separate)] += 1;
+        assert!(spray.credit(&mut sea, 0, k));
+        assert_eq!(sea.h[c], expected[c], "surface touch at {k}");
+        assert_eq!(sea.h, expected);
+        if separate {
+            assert!(k > 0.5 && k < 0.502);
+        } else {
+            assert!((k - 32./65.).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn immersion_across_a_nonbinary_center() {
+    let m = 1 << 26;
+    for tip in [-1, 0, 1] {
+        let mut sea = Sea::tank(96, 0., 0., 15.8203125, true);
+        let mut spray = Spray::default();
+        spray.reset(1);
+        let c = 48 * 96 + 48;
+        sea.h[c] = 64;
+        spray.launch(&mut sea, c, 64).unwrap();
+        spray.slots[0].velocity = [180., 120./65536., 90./m as f32];
+        sea.tick = 1;
+        for row in 0..2 {
+            for i in 0..4 {
+                let j = c + row * 96 + i;
+                let inflow = 3*m + 1 - 12*i as i32;
+                let offset = if row == 1 { [0, 1, tip, 0][i] } else { 0 };
+                sea.h[j] = [0, 64, 64, 65][i] - i as i32*m + offset + inflow;
+                if row == 0 { sea.south[j - 96] = inflow; } else { sea.south[j] = -inflow; }
+            }
+        }
+        // The first gap is 64(1-3s) - 9s²/(2m). At the next
+        // center (s=2/3) the gap is exactly -tip/m. Only a negative
+        // tip lifts the packet clear between the two descents.
+        let k = spray.slots[0].crossing(&sea).unwrap();
+        let column = if tip < 0 { c + 2 } else { c + 1 };
+        let mut expected = sea.h.clone();
+        expected[column] += 64;
+        assert!(spray.credit(&mut sea, 0, k));
+        assert_eq!(sea.h[column], expected[column], "nonbinary cut tip={tip} t={k}");
+        assert_eq!(sea.h, expected);
+        if tip < 0 {
+            assert!(k > 2./3. && k < 0.667);
+        } else {
+            assert!((64.*(1.-3.*k) - 9.*k*k/(2.*m as f64)).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn sustained_crossing_across_a_near_zero_patch() {
+    // On the second patch the first gap is -s(4s-1)/2^26. With the
+    // other two tips the third patch has gap -s(4s-2)(48-64s)/2^26
+    // or its negative, with exact ties at both ends. Only the final
+    // descent is deep enough to confirm a return in all three cases.
+    for (tips, drift, col) in [([0, 1, 1], 0, 1), ([-1, 0, 48], -64, 2), ([-1, 0, -48], 64, 3)] {
+        let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+        let mut spray = Spray::default();
+        spray.reset(1);
+        let c = 48 * 96 + 48;
+        sea.h[c] = 64;
+        let ticket = spray.launch(&mut sea, c, 64).unwrap();
+        spray.slots[0].velocity = [240., 29296.875, 60. / 67108864.];
+        sea.tick = 1;
+        for row in 0..2 {
+            for i in 0..5 {
+                let j = c + row * 96 + i;
+                let inflow = 16_000_000 - 8 * i as i32 + if row == 1 && i == 3 { drift } else { 0 };
+                let tip = if row == 1 && (1..4).contains(&i) { tips[i - 1] } else { 0 };
+                sea.h[j] = [0, 64, 64, 64, 65][i] + tip + inflow;
+                if row == 0 { sea.south[j - 96] = inflow; } else { sea.south[j] = -inflow; }
+            }
+        }
+        let p = spray.slots[0];
+        assert_eq!(p.gap(&sea, 0.625), 0.);
+        assert_eq!(p.gap_at(&sea, Sum(0.625, 0.), false) < 0., col != 3);
+        assert!(p.gap(&sea, 0.875) < 0.);
+        let k = p.crossing(&sea).unwrap();
+        let mut expected = sea.h.clone();
+        expected[c + col] += 64;
+        assert!(spray.credit(&mut sea, 0, k));
+        assert_eq!(spray.slots[0].landed, ticket);
+        assert_eq!(sea.h[c + col], expected[c + col], "time {k}");
+        assert_eq!(sea.h, expected);
+        assert!((k - col as f64 / 4.).abs() <= 1e-12);
+    }
+}
+
+#[test]
+fn first_contact_before_an_endpoint_tie() {
+    // From s=1/4 on the gap is -s*T/2^26, where T interpolates the
+    // extra heights of the second row. The gap at s=1 is zero, or just
+    // below it in the last case. An entry from an earlier patch wins
+    // unless a positive gap separates the two.
+    for (tips, drift, time, credits) in [
+        ([0, 0, 1, 0], 0, 0.25, [0, 64, 0, 0, 0]),
+        ([0, 1, 1, 0], 0, 0.25, [0, 64, 0, 0, 0]),
+        ([0, 0, -1, 0], 0, 1., [0, 0, 0, 0, 64]),
+        // Wet at the third center, then clear of the water from 7/8.
+        ([0, 0, 7, 0], -8, 1., [0, 0, 0, 0, 64]),
+        // Dry until 7/8. A dip this small in the last patch is a graze.
+        ([-1, -1, -7, 0], 8, 1., [0, 0, 0, 0, 64]),
+        // Dry until 7/8, then still in the water when the step ends.
+        ([-1, -1, -1, 1], 0, 0.875, [0, 0, 0, 32, 32]),
+    ] {
+        let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+        let mut spray = Spray::default();
+        spray.reset(1);
+        let c = 48 * 96 + 48;
+        sea.h[c] = 64;
+        let ticket = spray.launch(&mut sea, c, 64).unwrap();
+        spray.slots[0].velocity = [240., 29296.875, 60. / 67108864.];
+        sea.tick = 1;
+        for row in 0..2 {
+            for i in 0..5 {
+                let j = c + row * 96 + i;
+                let inflow = 16_000_000 - 8 * i as i32 + if row == 1 && i == 3 { drift } else { 0 };
+                let tip = if row == 1 && i > 0 { tips[i - 1] } else { 0 };
+                sea.h[j] = [0, 64, 64, 64, 64][i] + tip + inflow;
+                if row == 0 { sea.south[j - 96] = inflow; } else { sea.south[j] = -inflow; }
+            }
+        }
+        let p = spray.slots[0];
+        for s in [0.25, 0.625, 0.875, 0.9375, 1.] { assert_eq!(p.gap(&sea, s), 0.); }
+        let k = p.crossing(&sea).unwrap();
+        let mut expected = sea.h.clone();
+        for (i, q) in credits.into_iter().enumerate() { expected[c + i] += q; }
+        assert!(spray.credit(&mut sea, 0, k));
+        assert_eq!(spray.slots[0].landed, ticket);
+        assert!((k - time).abs() <= 1e-12, "endpoint tips={tips:?} time {k}");
+        assert_eq!(sea.h, expected);
+    }
+}
+
+#[test]
+fn ties_where_a_substep_starts_or_ends_between_centers() {
+    // The packet is at column 4*(1-a/2048)*(1+s) and its gap is -T*w,
+    // where T interpolates the extra heights of the second row and w
+    // is that row's tiny weight. T is exactly zero at s=0 or at s=1.
+    let a = 85;
+    let part = 1. - a as f64 / 2048.;
+    for (tips, drift, time) in [
+        // At the surface from the start, under it past the next center.
+        ([0, 0, 1, 1, 1, 1], 0, 1.),
+        // Under the surface from the third column to the very end.
+        ([-1, -1, 0, 1, 256 - a, -a], 0, 5. / (4. * part)),
+        // A graze in the last patch, then a tie as the substep ends.
+        ([-1, -1, -1, -1, 256 - a - 1774, -a], 1774, 2.),
+    ] {
+        let mut rounded = [0; 2];
+        for i in 0..64 {
+            let mut sea = Sea::tank(96, 0., 0., (14.0625 * part) as f32, true);
+            let mut spray = Spray::default();
+            spray.reset(1);
+            let c = 48 * 96 + 8;
+            sea.h[c] = 64;
+            let ticket = spray.launch(&mut sea, c, 64).unwrap();
+            let drift_speed = (60. + (4099 * i) as f64 / 262144.) / 2f64.powi(54);
+            spray.slots[0].velocity = [(240. * part) as f32, 1_118_479. * 15. / 8192., drift_speed as f32];
+            sea.tick = 2;
+            for row in 0..2 {
+                for i in 3..9 {
+                    let j = c + row * 96 + i;
+                    let extra = if row == 1 && i == 7 { drift } else { 0 };
+                    let inflow = 1_118_479 - 8 * i as i32;
+                    sea.h[j] = 64 + 2 * inflow + extra + if row == 1 { tips[i - 3] } else { 0 };
+                    if row == 0 { sea.south[j - 96] = inflow; } else { sea.south[j] = -inflow - extra; }
+                }
+            }
+            let p = spray.slots[0];
+            let tie = if time == 1. { 0. } else { 1. };
+            let (raw, _) = p.refined_gap(&sea, 1. + tie, Sum(tie, 0.), 120.);
+            if raw.0 < 0. { rounded[0] += 1; }
+            if raw.0 > 0. { rounded[1] += 1; }
+            let k = p.crossing(&sea).unwrap();
+            assert!((k - time).abs() < 1e-6, "tips={tips:?} i={i} residual {:e} time {k}", raw.0);
+            let mut expected = sea.h.clone();
+            assert!(p.patch(&sea, time, true).deposit(&mut expected, 64).is_some());
+            assert!(spray.credit(&mut sea, 0, k));
+            assert_eq!(spray.slots[0].landed, ticket);
+            assert_eq!(sea.h, expected);
+        }
+        // Without rounding noise of both signs this would test nothing.
+        assert!(rounded[0] > 0 && rounded[1] > 0, "tips={tips:?} {rounded:?}");
+    }
+}
+
+#[test]
+fn repeated_flights_past_a_distant_crest() {
+    let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+    let mut spray = Spray::default();
+    spray.reset(18);
+    let c = 48 * 96 + 48;
+    sea.h[c] = 1536;
+    sea.h[0] = 2304;
+    sea.h[c-8] = 2304;
+    // Sixteen eastbound paths miss both crests. The westbound
+    // packets must see the local wave even after reusing the bound.
+    for i in 0..18 {
+        spray.launch(&mut sea, c, if i < 16 { 64 } else { 256 }).unwrap();
+        spray.slots[i].velocity = [if i < 16 { 960. } else { -960. }, 0., 0.];
+    }
+    let mut wave = Sea::tank(96, 0., 0., 14.0625, true);
+    wave.h.copy_from_slice(&sea.h);
+    wave.substep();
+    let times: Vec<_> = spray.slots.iter().map(|p| p.crossing(&wave)).collect();
+    for (i, (p, &time)) in spray.slots.iter().zip(&times).enumerate() {
+        assert_eq!(time.is_some(), i >= 16);
+        if let Some(k) = time {
+            p.patch(&wave, k, true).deposit(&mut wave.h, p.amount).unwrap();
+        }
+    }
+    spray.substep(&mut sea);
+    assert_eq!(spray.free, [16, 17], "changed horizontal path");
+    assert_eq!(wave.h, sea.h);
+    for (slot, time) in spray.slots.iter().zip(times) {
+        assert_eq!(slot.contact_step, time);
+    }
+}
+
+#[test]
+fn fast_pool_crosses_a_moving_crest() {
+    let mut spray = Spray::default();
+    for rising in [false, true] {
+        let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+        let c = 48 * 96 + 48;
+        spray.reset(33);
+        // Enough dry flights to trigger the two shared height bounds.
+        sea.h[100] = 32 * 4096;
+        for i in 0..32 {
+            spray.launch(&mut sea, 100, 4096).unwrap();
+            spray.slots[i].velocity = [480., 0., 0.];
+        }
+        let (height, speed, time) = if rising {
+            // The packet clears the initial grid. Column 4 rises by
+            // 1028 and meets it half way from column 3 to column 4.
+            sea.south[c + 4 - 96] = 1033;
+            (231, 480., 7./16.)
+        } else {
+            // The packet clears the final grid. Column 2 drops by
+            // 256, too late to avoid contact at 1+15/16 columns.
+            sea.h[c + 2] = 2304;
+            (2131, 930., 1./8.)
+        };
+        sea.h[c] = height;
+        let ticket = spray.launch(&mut sea, c, height).unwrap();
+        spray.slots[32].velocity = [speed, 0., 0.];
+        spray.substep(&mut sea);
+        assert_eq!(spray.slots[32].landed, ticket);
+        assert!((spray.slots[32].contact_step.unwrap() - time).abs() <= 8. * f64::EPSILON);
+        assert_eq!(spray.free, [32]);
+        if rising {
+            assert_eq!([sea.h[c+3], sea.h[c+4]], [115, 1028+116]);
+        } else {
+            assert_eq!([sea.h[c+1], sea.h[c+2]], [64+133, 2048+1998]);
+        }
+    }
+}
+
+#[test]
+fn wet_interval_near_a_receding_column() {
+    // The same cubic as above but the neighboring flows now shrink
+    // the error bound toward the end of the step. Its raw minimum
+    // rounds to a graze. A later point is unambiguously under water.
+    let m = 1 << 26;
+    for (drift, tips, lift) in [(81., [0, 0, 1], 0), (1., [0, 64, -64], 3)] {
+        let mut sea = Sea::tank(96, 0., 0., 15.8203125, true);
+        let c = 48 * 96 + 48;
+        let mut spray = Spray::default();
+        spray.reset(1);
+        sea.h[c] = 64;
+        let ticket = spray.launch(&mut sea, c, 64).unwrap();
+        spray.slots[0].velocity = [120., 0., 60. * drift / m as f32];
+        sea.tick = 1;
+        for row in 0..2 {
+            for i in 0..3 {
+                let j = c + row * 96 + i;
+                let tip = if row == 0 { 0 } else { tips[i] };
+                let inflow = [0, 2*m - 18, 2*m - 36][i] - tip;
+                sea.h[j] = [0, m + 46, 28][i] + if row == 1 && i > 0 { lift } else { 0 };
+                if row == 0 { sea.south[j - 96] = inflow; } else { sea.south[j] = -inflow; }
+            }
+        }
+        let p = spray.slots[0];
+        let mut expected = sea.h.clone();
+        let k = p.crossing(&sea).unwrap();
+        if lift == 0 {
+            assert_eq!(p.gap(&sea, (3. + 3_f64.sqrt()) / 6.), 0.);
+            assert!(p.gap(&sea, 31./32.) < 0.);
+            assert_eq!(p.gap(&sea, 1.), 0.);
+            assert!((k - 0.5).abs() <= 1e-12);
+            expected[c + 1] += 64;
+        } else {
+            // Now m*gap = -256s(s-13/16)(s-15/16) after the cut.
+            // The first dip never leaves the zero band. The second does.
+            assert_eq!(p.gap(&sea, 0.75), 0.);
+            assert_eq!(p.gap(&sea, 0.875), 0.);
+            assert!(p.gap_at(&sea, Sum(0.875, 0.), false) > 0.);
+            assert!(p.gap(&sea, 127./128.) < 0.);
+            assert!((k - 15./16.).abs() <= 1e-12);
+            expected[c + 1] += 8;
+            expected[c + 2] += 56;
+        }
+        assert!(spray.credit(&mut sea, 0, k));
+        assert_eq!(spray.slots[0].landed, ticket);
+        assert_eq!(sea.h, expected);
+    }
+}
+
+#[test]
+fn stationary_crossing_at_a_column_center() {
+    for sign in [-1, 1] {
+        let mut sea = Sea::tank(96, 0., 0., 15.8203125, true);
+        let mut spray = Spray::default();
+        spray.reset(1);
+        let c = 48 * 96 + 48;
+        sea.h[c] = 256;
+        spray.launch(&mut sea, c, 256).unwrap();
+        spray.slots[0].velocity = [120. * sign as f32, 33.*120./65536., -18.984375];
+        // The center cut at s=1/2 ends a dry patch. After it the
+        // gap is -81(2s-1)³. Even a very small delay breaks the tie
+        // at south fraction 431/512 in the receiving column.
+        sea.tick = 1;
+        for i in 0..3 {
+            let j = if sign > 0 { c + i } else { c - i };
+            let start = [0, 247, 319][i];
+            sea.h[j] = [0, 280, 10][i];
+            sea.h[j - 96] = [0, 280, 1034][i];
+            sea.south[j] = start - sea.h[j];
+            sea.south[j - 192] = sea.h[j - 96] - start;
+        }
+        let k = spray.slots[0].crossing(&sea).unwrap();
+        let column = if sign > 0 { c + 1 } else { c - 1 };
+        let mut expected = sea.h.clone();
+        expected[column - 96] += 40;
+        expected[column] += 216;
+        assert!(spray.credit(&mut sea, 0, k));
+        assert_eq!([sea.h[column - 96], sea.h[column]], [320, 496], "center time {k}");
+        assert_eq!(sea.h, expected);
+        assert_eq!(k, 0.5);
+    }
+}
+
+#[test]
+fn stationary_inflection_at_four_fifths() {
+    let mut sea = Sea::tank(96, 0., 0., 5625. / 512., true);
+    let c = 48 * 96 + 48;
+    let mut spray = Spray::default();
+    spray.reset(1);
+    sea.h[c] = 256;
+    spray.launch(&mut sea, c, 256).unwrap();
+    spray.slots[0].velocity = [300., 0., -37.353515625];
+    // For d = 5s - 4 on the last patch, the gap is -255d³/16.
+    // At s = 4/5 the south weight is exactly 128.5 before rounding.
+    sea.tick = 1;
+    sea.h[c + 4] = 240;
+    sea.h[c + 4 - 96] = 240;
+    sea.h[c + 5] = 486;
+    sea.h[c + 5 - 96] = 102;
+    sea.south[c + 5] = 5;
+    sea.south[c + 5 - 192] = 635;
+    let k = spray.slots[0].crossing(&sea).unwrap();
+    assert!(spray.credit(&mut sea, 0, k));
+    assert_eq!(k, 0.8);
+    assert_eq!([sea.h[c + 4 - 96] - 240, sea.h[c + 4] - 240], [127, 129]);
+}
+
+#[test]
+fn stationary_inflection_at_a_westbound_weight_tie() {
+    for offset in [0, 1, -1] {
+        let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+        let c = 48 * 96 + 48;
+        let cells = [c - 1, c, c + 95, c + 96];
+        let mut spray = Spray::default();
+        spray.reset(1);
+        let amount = 444 + offset;
+        sea.h[c] = amount;
+        spray.launch(&mut sea, c, amount).unwrap();
+        spray.slots[0].velocity = [-2.109375, -120. / 65536., 37.];
+
+        // West and south fractions are 9s/256 and 37s/60. With
+        // these outer inflows the gap is 444(1-2s)³ + offset.
+        let start = [7532288, 0, 7532288, 0];
+        let inflow = [-409344, -262144, -245804, -262444];
+        sea.tick = 1;
+        for i in 0..4 {
+            sea.h[cells[i]] = start[i] + inflow[i];
+            if i % 2 == 0 {
+                sea.east[cells[i] - 1] = inflow[i];
+            } else {
+                sea.east[cells[i]] = -inflow[i];
+            }
+        }
+        let k = spray.slots[0].crossing(&sea).unwrap();
+        let expected = 0.5 * (1. + (offset as f64 / 444.).cbrt());
+        assert!((k - expected).abs() < 1e-14, "first return at {k}");
+        if offset == 0 {
+            // At s=1/2 the east weight rounds up from 251.5 to 252.
+            let before = cells.map(|i| sea.h[i]);
+            assert!(spray.credit(&mut sea, 0, k));
+            assert_eq!([0, 1, 2, 3].map(|i| sea.h[cells[i]] - before[i]), [5, 302, 2, 135]);
+        }
+    }
+}
+
+#[test]
+fn tangent_then_downward_crossing_in_one_patch() {
+    let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+    let c = 48 * 96 + 48;
+    let cells = [c, c + 1, c + 96, c + 97];
+    let mut spray = Spray::default();
+    spray.reset(1);
+    sea.h[c] = 4217;
+    spray.launch(&mut sea, c, 4217).unwrap();
+    spray.slots[0].velocity = [975. / 1024., 0., 975. / 1024.];
+
+    // Prescribe the completed substep. Outer faces supply the four inflows.
+    let start = [0, 7622003, -7622003, -134217728];
+    let inflow = [21093, 21093, 21093, 67129957];
+    sea.tick = 1;
+    for i in 0..4 {
+        sea.h[cells[i]] = start[i] + inflow[i];
+        if i % 2 == 0 {
+            sea.east[cells[i] - 1] = inflow[i];
+        } else {
+            sea.east[cells[i]] = -inflow[i];
+        }
+    }
+    // Gap (1 - 2s)²(4217 - 4225s) only grazes zero at s = 1/2.
+    let k = spray.slots[0].crossing(&sea).unwrap();
+    assert!((k - 4217. / 4225.).abs() < 1e-10, "crossing at {k}");
+    let before = cells.map(|i| sea.h[i]);
+    assert!(spray.credit(&mut sea, 0, k));
+    // At the later root both weights round to 4/256.
+    assert_eq!([0, 1, 2, 3].map(|i| sea.h[cells[i]] - before[i]), [4086, 65, 65, 1]);
+}
+
+#[test]
+fn first_pressure_wave_survives_a_large_uniform_height_offset() {
+    let mut plain = Sea::tank(96, 4., 0., 16., true);
+    let mut high = Sea::tank(96, 4., 0., 16., true);
+    let offset = i32::MAX - 100;
+    high.h.fill(offset);
+    for _ in 0..113 {
+        plain.advance();
+        high.advance();
+    }
+    // The central pressure exceeds 100 units, but all transfers fit.
+    let c = 48 * 96 + 48;
+    assert!(plain.east[c] > 20 && plain.south[c] > 20);
+    for i in 0..plain.h.len() {
+        assert_eq!(high.east[i], plain.east[i], "east face {i}");
+        assert_eq!(high.south[i], plain.south[i], "south face {i}");
+        assert_eq!(high.h[i] as i64 - offset as i64, plain.h[i] as i64, "column {i}");
+    }
+}
+
+#[test]
+fn dry_graze_at_a_moving_column_center() {
+    let c = 40 * 80 + 40;
+    let p = Packet {
+        source: c,
+        initial_height: 4096. / 65536.,
+        velocity: [216., 0., 0.],
+        ..Packet::default()
+    };
+    for lift in [-1, 0, 1] {
+        let mut sea = Sea::tank(80, 0., 0., 11.865234375, true);
+        sea.tick = 1;
+        // Both rows fall from 4861 to 2557, plus the uniform lift.
+        for row in [c, c + 80] {
+            for i in 1..=3 {
+                sea.h[row + i] = 2557 + lift;
+                sea.east[row + i] = 2304 * i as i32;
+            }
+        }
+        // With no lift the gap changes from (1-3s)(4096-2295s) to
+        // (3s-1)(765-9s). Both sides stay dry at the shared center.
+        let center = 1. / 3.;
+        let side = 1. / 1024.;
+        assert!(p.gap(&sea, center - side) > 0. && p.gap(&sea, center + side) > 0.);
+        // Check the ordinary sign guard independently of the
+        // compensated cut used during the full crossing search.
+        if lift == 0 { assert_eq!(p.gap(&sea, center), 0.); }
+        if lift <= 0 {
+            assert_eq!(p.crossing(&sea), None, "lift {lift}");
+        } else {
+            let k = p.crossing(&sea).unwrap();
+            assert!(center - side < k && k < center, "crossing at {k}");
+        }
+    }
+}
+
+#[test]
+fn westbound_weight_tie_on_a_steep_patch() {
+    let mut sea = Sea::tank(96, 0., 0., 15.8203125, true);
+    let c = 48 * 96 + 48;
+    sea.h[c - 1] = 16777216;
+    sea.h[c] = 41;
+    let mut spray = Spray::default();
+    spray.reset(1);
+    spray.launch(&mut sea, c, 41).unwrap();
+    spray.slots[0].velocity = [-56.953125, 29159.8828125, 0.];
+    sea.tick = 1;
+    // Gap 41 - 64s - 36s² vanishes at s = 1/2. The east fraction
+    // 269/512 rounds up to 135/256, giving the east column 22 units.
+    let k = spray.slots[0].crossing(&sea).unwrap();
+    assert!((k - 0.5).abs() < 1e-12, "crossing at {k}");
+    assert!(spray.credit(&mut sea, 0, k));
+    assert_eq!([sea.h[c - 1] - 16777216, sea.h[c]], [19, 22]);
+    assert_eq!([sea.h[c + 95], sea.h[c + 96]], [0, 0]);
+}
+
+#[test]
+fn second_step_return_at_a_half_weight() {
+    // The surface rises by m units per step. Either the launch velocity
+    // matches it or the westward motion down the slope cancels the rise.
+    // In both cases the gap at age k = 1+s is 64 - 36k². At k = 4/3,
+    // the east weight 269/512 rounds up and the south fraction is 7/10.
+    for (slope, m, up) in [(0, 1 << 20, 1920.), (1 << 23, 729 << 12, 0.)] {
+        let mut sea = Sea::tank(96, 0., 0., 15.8203125, true);
+        let c = 48 * 96 + 48;
+        let cells = [c - 1, c, c + 95, c + 96];
+        let mut spray = Spray::default();
+        spray.reset(1);
+        sea.h[c] = 512;
+        spray.launch(&mut sea, c, 512).unwrap();
+        spray.slots[0].velocity = [-10935. / 512., up, 31.5];
+        sea.tick = 2;
+        for row in [c, c + 96] {
+            sea.h[row] = 448 + 2 * m;
+            sea.h[row - 1] = sea.h[row] - slope;
+            sea.east[row - 2] = m;
+            sea.east[row] = -m;
+        }
+        let before = cells.map(|j| sea.h[j]);
+        let k = spray.slots[0].crossing(&sea).unwrap();
+        assert!(spray.credit(&mut sea, 0, k));
+        let credits = [0, 1, 2, 3].map(|i| sea.h[cells[i]] - before[i]);
+        assert_eq!(credits, [73, 81, 169, 189], "slope={slope} k={k}");
+    }
+}
+
+#[test]
+fn a_corner_launch_reflects_before_landing() {
+    // A circulation keeps the surface flat. In one step the packet
+    // moves 9/16 or 9/8 of a cell along each axis and falls 32 units.
+    // The first ends in the wall strip and the second has left it.
+    for (flow, cells, credits) in [
+        (1 << 19, [0, 1, 96, 97], [14, 0, 18, 0]),
+        (1 << 20, [96, 97, 192, 193], [24, 4, 3, 1]),
+    ] {
+        let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+        sea.h[0] = 32;
+        sea.east[0] = -flow;
+        sea.south[0] = flow;
+        sea.east[96] = flow;
+        sea.south[1] = -flow;
+        let mut spray = Spray::default();
+        spray.reset(1);
+        spray.launch(&mut sea, 0, 32).unwrap();
+        spray.substep(&mut sea);
+        assert_eq!(spray.slots[0].contact_step, Some(1.));
+        assert_eq!(cells.map(|i| sea.h[i]), credits);
+        assert_eq!(sea.h.iter().map(|v| v.unsigned_abs()).sum::<u32>(), 32);
+    }
+}
+
+#[test]
+fn graze_after_several_reflections() {
+    // At age 385/3 the packet has moved 385 columns along x. After
+    // reflection it reaches column 49, 97/512 of a row past row zero.
+    let p = Packet {
+        source: 23 * 96 + 48,
+        initial_height: 298025. / 65536.,
+        velocity: [180., 0., 79.1015625],
+        ..Packet::default()
+    };
+    for lift in [-1, 0, 1] {
+        let mut sea = Sea::tank(96, 0., 0., 8.23974609375, true);
+        sea.tick = 128;
+        sea.h.fill(-925200 + lift);
+        sea.h[49] = -349200 + lift;
+        sea.h[145] = 1494000 + lift;
+        sea.substep();
+
+        // Check the height at s=1/3 using integers. The fall in height
+        // units is (75/4)(385/3)². Multiply both heights by 36 * 512.
+        let level3 = |i: usize| {
+            let [a, b, c, d] = flows(&sea, i);
+            3 * sea.h[i] as i64 - 2 * (a - b + c - d)
+        };
+        let surface = 12 * (415 * level3(49) + 97 * level3(145));
+        let flight = 512 * (36 * 298025 - 75 * 385 * 385);
+        assert_eq!(surface - flight, 36 * 512 * lift as i64);
+        let t = 1. / 3.;
+        assert!(p.gap(&sea, t - 1e-5) > 0. && p.gap(&sea, t + 1e-5) > 0.);
+        // Check the ordinary sign guard independently of the
+        // compensated cut used during the full crossing search.
+        if lift == 0 { assert_eq!(p.gap(&sea, t), 0.); }
+        if lift <= 0 {
+            assert_eq!(p.crossing(&sea), None, "lift {lift}");
+        } else {
+            let k = p.crossing(&sea).unwrap();
+            assert!(128. + t - 1e-5 < k && k < 128. + t, "crossing at {k}");
+        }
+    }
+}
+
+#[test]
+fn grazing_a_crest_at_a_rounded_cell_boundary() {
+    // At 2/3 of the step the packet has moved 128 columns. The
+    // rounded displacement lands on the center, but the compensated
+    // displacement is a fraction of a cell to its left.
+    let c = 96 * 192 + 1;
+    let p = Packet {
+        source: c,
+        initial_height: 967. / 65536.,
+        velocity: [5760., 0., 0.],
+        ..Packet::default()
+    };
+    for lift in [-1, 0, 1] {
+        let mut sea = Sea::tank(192, 0., 0., 15.8203125, true);
+        sea.h.fill(lift);
+        sea.h[c + 128] += 1351;
+        sea.substep();
+        // The flight loses 36 * (2/3)² = 16 height units. Check the
+        // surface at this same instant without rounding to a float.
+        let [a, b, d, e] = flows(&sea, c + 128);
+        assert_eq!(3 * sea.h[c + 128] as i64 - (a - b + d - e), 3 * (951 + lift as i64));
+        let t = 2. / 3.;
+        assert!(p.gap(&sea, t - 1e-5) > 0. && p.gap(&sea, t + 1e-5) > 0.);
+        if lift == 0 { assert!(p.gap(&sea, t) >= 0.); }
+        assert_eq!(p.crossing(&sea).is_some(), lift > 0);
+    }
+}
+
+#[test]
+fn zero_weight_credit_cannot_catch_a_packet() {
+    // Gravity 14.0625 would drop exactly 32 units. One f32 step
+    // less leaves the stationary packet just above the surface.
+    let mut sea = Sea::tank(96, 0., 0., 14.0625 - 1. / 1048576., true);
+    let c = 48 * 96 + 48;
+    let mut spray = Spray::default();
+    spray.reset(2);
+    sea.h[c] = 32;
+    sea.h[c + 97] = 1 << 30;
+    let small = spray.launch(&mut sea, c, 32).unwrap();
+    let large = spray.launch(&mut sea, c + 97, 1 << 30).unwrap();
+    spray.substep(&mut sea);
+    spray.land(&mut sea.h[c + 97], large).unwrap();
+    assert_eq!(spray.cascade(&mut sea), 0);
+    assert_eq!(spray.slots[0].ticket, small);
+    assert_eq!(sea.h[c], 0);
+    // A single unit directly below the packet does catch it.
+    sea.h[c] = 1;
+    assert_eq!(spray.cascade(&mut sea), 1);
+    assert_eq!(sea.h[c], 33);
+}
+
+#[test]
+fn center_after_many_reflections() {
+    let mut sea = Sea::tank(192, 0., 0., 15.8203125, true);
+    sea.tick = 129;
+    let c = 96 * 192;
+    let p = Packet {
+        source: c,
+        initial_height: 593851. / 65536.,
+        velocity: [2898., 0., 1. / 134217728.],
+        ..Packet::default()
+    };
+    // At age 385/3, x has moved 12397 = 32 * 384 + 109 cells and
+    // height is 593851 - 4 * 385² = 951. The tiny positive motion in
+    // z makes the south neighbor decide between a graze and a return.
+    sea.h.fill(-100000);
+    sea.h[c + 109] = 951;
+    for lift in [-1, 0, 1] {
+        sea.h[c + 109 + 192] = 951 + lift;
+        assert_eq!(p.crossing(&sea).is_some(), lift > 0);
+    }
+}
+
+#[test]
+fn sharp_crest_between_representable_times() {
+    let mut sea = Sea::tank(192, 0., 0., 15.8203125 + 1. / 1048576., true);
+    let c = 96 * 192 + 1;
+    sea.h[c + 128] = 1221;
+    sea.h[c + 128 + 192] = 1220;
+    sea.substep();
+    assert_eq!([sea.h[c + 128], sea.h[c + 128 + 192]], [816, 815]);
+    // The two column heights at 2/3 are 951 and 950. The packet
+    // height is 951 - 1/1036800 and its row fraction is vz/45.
+    for offset in [-1., 1.] {
+        let vz = 1. / 23040. + offset / 8589934592.;
+        let p = Packet {
+            source: c,
+            initial_height: 967. / 65536.,
+            velocity: [5760., 0., vz],
+            ..Packet::default()
+        };
+        let wet = vz as f64 * 23040. < 1.;
+        assert_eq!(wet, offset < 0.);
+        assert!(p.gap(&sea, 2. / 3.) > 0.);
+        assert_eq!(p.crossing(&sea).is_some(), wet);
+    }
+}
+
+#[test]
+fn follows_the_surface_to_the_boundary() {
+    for last in [32, 31, 33] {
+        let mut sea = Sea::tank(96, 0., 0., 14.0625, true);
+        let c = 48 * 96 + 48;
+        let mut spray = Spray::default();
+        spray.reset(1);
+        sea.h[c] = 64;
+        spray.launch(&mut sea, c, 64).unwrap();
+        spray.slots[0].velocity = [120., 0., 0.];
+        sea.tick = 1;
+        // The gap is 64(1-2s) up to the first center. With
+        // last=32 it stays zero for the remaining half step.
+        sea.h[c + 1] = 48;
+        sea.h[c + 2] = last;
+        sea.south[c + 1] = 16;
+        sea.south[c + 2] = 32;
+        let k = spray.slots[0].crossing(&sea);
+        if last < 32 {
+            assert_eq!(k, None);
+        } else {
+            let t = k.unwrap();
+            assert!((t - 0.5).abs() <= f64::EPSILON);
+            assert!(spray.credit(&mut sea, 0, t));
+            assert_eq!(sea.h[c + 1], 112);
+            assert_eq!(sea.h[c + 2], last);
+        }
+    }
+}
