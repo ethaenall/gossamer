@@ -214,6 +214,23 @@ async function start() {
       toggle();
     }
   };
+  // Only the focused canvas handles camera keys. Home also belongs to the sliders.
+  const orbitKeys = new Map([
+    ['ArrowLeft', [-16, 0]],
+    ['ArrowRight', [16, 0]],
+    ['ArrowUp', [0, 16]],
+    ['ArrowDown', [0, -16]],
+  ]);
+  canvas.onkeydown = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (orbitKeys.has(e.key)) scene.rotate(...orbitKeys.get(e.key));
+    else if (e.key === '+') scene.zoom(-100);
+    else if (e.key === '-' || e.key === '−') scene.zoom(100);
+    else if (e.key === 'Home') scene.home();
+    else return;
+    e.preventDefault();
+    dirty = true;
+  };
   let from;
   canvas.onpointerdown = (e) => {
     if (!$('panel').hidden) $('check').click();

@@ -69,6 +69,9 @@ button:hover {
 button:active {
   transform: translateY(1px);
 }
+canvas:focus-visible {
+  outline-offset: -5px;
+}
 :focus-visible {
   outline: 2px solid var(--ice);
   outline-offset: 3px;
@@ -297,8 +300,17 @@ select {
     display: flex;
   }
   .identity b,
-  .hint {
+  #sea:not(:focus-visible) ~ footer .hint {
     display: none;
+  }
+  /* Above the footer, so that the buttons stay put when a click hides it. */
+  .hint {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    right: 0;
+    margin: 0 0 5px;
+    font-size: 11px;
   }
   header {
     top: 8px;
@@ -330,12 +342,21 @@ footer,
   z-index: 1;
 }
 @media (pointer: coarse) {
+  /* Both texts share a grid cell, so that the buttons stay put when one replaces the other. */
   .hint {
-    font-size: 0;
+    display: grid;
   }
   .hint::before {
     content: 'Drag to orbit · Change a setting to reset';
     font-size: 12px;
+  }
+  .hint::before,
+  .hint span {
+    grid-area: 1 / 1;
+  }
+  #sea:focus-visible ~ footer .hint::before,
+  #sea:not(:focus-visible) ~ footer .hint span {
+    visibility: hidden;
   }
 }
 
