@@ -44,19 +44,88 @@ try {
     await page.goto(pathToFileURL('dist/Gossamer.html').href + '?inspect');
     await ready();
     assert.deepEqual(errors, []);
-    await wait(() => lab.sim.count > 300);
+    // Observe the kernel after each tick independently of the recording.
+    // Leave the later timing experiment uninstrumented.
+    await run(() => {
+      const sim = lab.sim;
+      const advance = sim.tick;
+      window.observed = [];
+      sim.tick = function (...args) {
+        advance.apply(this, args);
+        const tick = this.w.stat(10);
+        const sample = this.contact();
+        const { other, water, reaction } = sample ?? { other: null, water: null, reaction: null };
+        observed.push({ tick, other, water, reaction, net: sample ? water + reaction : null });
+      };
+    });
+    await wait(() => lab.sim.count > 300 && observed.length >= 12);
     await capture('initial');
+    const history = () => run(() => lab.snapshot().contactHistory);
+    await press('pause');
+    const recorded = await history();
+    assert.ok(recorded?.length, 'Expected live contact ticks');
+    const observedRows = await run(() => {
+      delete lab.sim.tick;
+      return observed.slice(-240);
+    });
+    assert.deepEqual(recorded.slice(-observedRows.length), observedRows);
+    const current = await run(() => lab.sim.w.stat(10));
     await press('inspect');
     assert.ok(await run(() => lab.paused && lab.sim.contact() !== null));
     assert.equal(await page.locator('#net').innerText(), '0');
-    await capture('contact');
     const original = await run(() => lab.sim.contact());
+    const { tick, water, reaction, other } = original;
+    assert.equal(tick, current);
+    assert.deepEqual(recorded.at(-1), { tick, water, reaction, other, net: 0 });
+    for (const [i, row] of recorded.entries()) {
+      assert.equal(row.tick, recorded[0].tick + i);
+      assert.equal(row.net, row.other === null ? null : 0);
+    }
+    const slider = page.locator('#historyTick');
+    const value = page.locator('#historyValue');
+    assert.ok(await slider.isVisible());
+    assert.ok(await page.locator('#inspector').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    const contacts = recorded.filter((row) => row.water !== null);
+    const peak = contacts.reduce((a, b) => (Math.abs(a.water) >= Math.abs(b.water) ? a : b));
+    assert.equal(await slider.inputValue(), String(peak.tick));
+    assert.ok((await value.innerText()).includes(peak.other));
+    await slider.scrollIntoViewIfNeeded();
+    await capture('contact');
+    await slider.press('Home');
+    assert.equal(await slider.inputValue(), String(recorded[0].tick));
+    if (phone) {
+      await slider.tap();
+      assert.ok(Number(await slider.inputValue()) > recorded[0].tick);
+    }
+    await slider.press('End');
+    assert.equal(await slider.inputValue(), String(current));
+    await slider.press('ArrowLeft');
+    assert.equal(await slider.inputValue(), String(current - 1));
+    const selected = await value.innerText();
+    assert.equal(await slider.getAttribute('aria-valuetext'), selected);
     await press('flip');
     assert.notEqual(await page.locator('#net').innerText(), '0');
     assert.deepEqual(await run(() => lab.sim.contact()), original);
+    assert.deepEqual(await history(), recorded);
+    assert.equal(await value.innerText(), selected);
+    // Close with the sign still reversed, then save exactly this frozen window.
+    await press('close');
+    assert.ok(await run(() => lab.paused));
+    await press('metrics');
+    const download = page.waitForEvent('download', { timeout: 5000 });
+    await press('save');
+    const fileAfterFlip = await download;
+    const afterFlip = JSON.parse(readFileSync(await fileAfterFlip.path(), 'utf8'));
+    assert.deepEqual(afterFlip.contactHistory, recorded);
+    assert.equal(await run(() => lab.sim.w.stat(10)), current);
+    await press('metrics');
+    await press('inspect');
+    assert.equal(await page.locator('#net').innerText(), '0');
+    await press('flip');
     await press('flip');
     assert.equal(await page.locator('#net').innerText(), '0');
     await press('close');
+    await press('pause');
     await wait(() => !lab.paused);
     const p0 = await run(() => lab.scene.handle());
     await press('handle');
@@ -65,15 +134,27 @@ try {
     await press('comb');
     await wait(() => lab.sim.input.comb === 1 && lab.sim.read()[(lab.sim.cloth + 25) * 4 + 2] < -1);
     await capture('lifted');
+    await press('inspect');
+    assert.ok(await run(() => lab.paused));
+    await press('close');
+    await wait(() => !lab.paused);
     await press('pour');
     const total = await run(() => lab.sim.w.stat(5));
     await page.waitForTimeout(200);
     assert.equal(await run(() => lab.sim.w.stat(5)), total);
     await press('pause');
-    const tick = await run(() => lab.sim.w.stat(10));
+    const pausedTick = await run(() => lab.sim.w.stat(10));
+    const pausedRows = await history();
     await page.waitForTimeout(120);
-    assert.equal(await run(() => lab.sim.w.stat(10)), tick);
+    assert.equal(await run(() => lab.sim.w.stat(10)), pausedTick);
+    assert.deepEqual(await history(), pausedRows);
     await press('reset');
+    assert.deepEqual(await history(), []);
+    const warmup = await run(() => lab.sim.w.stat(10));
+    assert.equal(recorded.length, Math.min(240, current - warmup));
+    await press('inspect');
+    assert.ok(await page.locator('#history').isHidden());
+    await press('close');
     assert.deepEqual(
       await run(() => [lab.sim.input.lift, lab.sim.input.comb, lab.sim.input.flow]),
       [0, 0, 210],
