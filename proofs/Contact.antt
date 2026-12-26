@@ -29,6 +29,16 @@ pull = sub (sub (num 0) x) y
 pub balance : (n d : ℤ) → eval n d 𝟘 push + eval n d 𝟘 pull ≡ 𝟘
 balance n d = omega I.linear
 
+-- One signed component before inverse mass scaling. The two smaller
+-- weights get rounded shares a and b. The largest takes the remainder.
+abbrev pub last_share : ℤ → ℤ → ℤ → ℤ
+last_share j a b = j - a - b
+
+pub face_reaction : (j a b : ℤ) →
+    eval j 𝟘 𝟘 push + eval a 𝟘 𝟘 pull + eval b 𝟘 𝟘 pull
+      + eval (last_share j a b) 𝟘 𝟘 pull ≡ 𝟘
+face_reaction j a b = omega I.linear
+
 pub transfer : (a b n d : ℤ) → (a + eval n d 𝟘 push) + (b + eval n d 𝟘 pull) ≡ a + b
 transfer a b n d = omega I.linear
 

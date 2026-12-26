@@ -17,6 +17,12 @@ const STEP: f32 = 1.0 / 120.0;
 const CELL: f32 = 0.20;
 const GRID: usize = 48;
 const LOW: usize = SHEET - 1;
+const SWEEPS: u8 = 6; // How often a corrected path is swept, counting the first time.
+const RADIUS: f32 = 0.062; // Half the water-water gap against a zero-thickness face.
+
+fn coord(x: f32) -> i32 {
+    ((x / CELL + 24.0) as i32).clamp(1, GRID as i32 - 2)
+}
 
 #[derive(Clone, Copy, Default)]
 struct V {
@@ -48,6 +54,15 @@ impl Mul<f32> for V {
 impl V {
     fn dot(self, b: Self) -> f32 {
         self.x * b.x + self.y * b.y + self.z * b.z
+    }
+    fn min(self, b: Self) -> Self {
+        v(self.x.min(b.x), self.y.min(b.y), self.z.min(b.z))
+    }
+    fn max(self, b: Self) -> Self {
+        v(self.x.max(b.x), self.y.max(b.y), self.z.max(b.z))
+    }
+    fn below(self, b: Self) -> bool {
+        self.x < b.x || self.y < b.y || self.z < b.z
     }
     fn limited(self, m: f32) -> Self {
         let s = self.dot(self);
@@ -91,10 +106,32 @@ struct Pair {
     drag: f32,
 }
 
+// Keep the incoming side of the first face through later projections.
+#[derive(Clone, Copy, Default)]
+struct Touch {
+    a: usize,
+    b: usize,
+    c: usize,
+    wa: f32,
+    wb: f32,
+    wc: f32,
+    normal: V,
+    side: f32,
+    t: f64,
+    counted: bool,
+    pierced: f32,
+    segment: Option<Wide>,
+}
+
 struct World {
     bodies: Vec<Body>,
     links: Vec<Link>,
     pairs: Vec<Pair>,
+    touches: Vec<Touch>,
+    ties: Vec<Vec<Touch>>,
+    found: Vec<Touch>,
+    tied: Vec<Vec<Touch>>,
+    again: Vec<bool>, // Sweep this drop's path again.
     heads: Vec<i32>,
     next: Vec<i32>,
     output: Vec<f32>,
@@ -123,6 +160,11 @@ impl World {
             bodies: Vec::with_capacity(START + LIMIT),
             links: Vec::new(),
             pairs: Vec::with_capacity(20000),
+            touches: vec![Touch::default(); LIMIT],
+            ties: vec![Vec::new(); LIMIT],
+            found: vec![Touch::default(); LIMIT],
+            tied: vec![Vec::new(); LIMIT],
+            again: vec![false; LIMIT],
             heads: vec![-1; GRID * GRID * GRID],
             next: vec![-1; START + LIMIT],
             output: vec![0.0; (START + LIMIT) * 4],
@@ -309,7 +351,7 @@ impl World {
             let c = b[l.b];
             let delta = a.p - c.p;
             let len = delta.dot(delta).sqrt();
-            if len < 0.000001 {
+            if len < 0.000001 || a.w + c.w == 0.0 {
                 continue;
             }
             let rest = if a.kind == CLOTH {
@@ -345,10 +387,8 @@ impl World {
     fn neighbors(&mut self) {
         self.pairs.clear();
         self.heads.fill(-1);
-        let g = GRID as i32;
         for i in 0..self.bodies.len() {
             let a = self.bodies[i];
-            let coord = |x: f32| ((x / CELL + 24.0) as i32).clamp(1, g - 2);
             let (cx, cy, cz) = (coord(a.p.x), coord(a.p.y), coord(a.p.z));
             let cell = cell_index(cx as u32, cy as u32, cz as u32);
             if a.kind != CLOTH {
@@ -393,6 +433,141 @@ impl World {
             self.heads[cell as usize] = i as i32;
         }
     }
+    // The grid stores each drop at its predicted end. Pad the swept
+    // cloth box by the radius and by how far an end can be from a hit.
+    fn faces(&mut self) {
+        self.again.fill(true);
+        for k in 0..self.bodies.len() - START {
+            self.touches[k].t = 2.0;
+            self.ties[k].clear();
+        }
+        self.search(true);
+    }
+
+    // Add the first new face on each drop's path to those that it already
+    // has to stay clear of. Skip a drop that a second sweep can't change.
+    fn search(&mut self, first: bool) -> bool {
+        let n = self.bodies.len();
+        // Link and point projections can move both endpoints after
+        // neighbors(). Reuse the grid for the completed prediction.
+        self.heads.fill(-1);
+        let mut low = v(f32::INFINITY, f32::INFINITY, f32::INFINITY);
+        let mut high = low * -1.0;
+        let mut back = V::default();
+        let mut forward = V::default();
+        for i in START..n {
+            self.found[i - START].t = 2.0;
+            self.tied[i - START].clear();
+            if !self.again[i - START] { continue; }
+            let d = self.bodies[i];
+            let cell = cell_index(
+                coord(d.p.x) as u32, coord(d.p.y) as u32, coord(d.p.z) as u32,
+            ) as usize;
+            self.next[i] = self.heads[cell];
+            self.heads[cell] = i as i32;
+            low = low.min(d.p);
+            high = high.max(d.p);
+            back = back.min(d.p - d.old);
+            forward = forward.max(d.p - d.old);
+        }
+        if low.x > high.x { return false; }
+        // A little slack for rounding at grid boundaries. The final
+        // distance test uses the sphere radius alone.
+        let pad = RADIUS + 0.000002;
+        let margin = v(pad, pad, pad);
+        for j in 0..NZ - 1 {
+            for i in 0..NX - 1 {
+                let k = cloth_index(i as u32, j as u32) as usize;
+                let mut lo = self.bodies[k].p;
+                let mut hi = lo;
+                for id in [k, k + 1, k + NX, k + NX + 1] {
+                    let b = self.bodies[id];
+                    lo = lo.min(b.old).min(b.p);
+                    hi = hi.max(b.old).max(b.p);
+                }
+                lo = lo - margin;
+                hi = hi + margin;
+                let from = lo + back;
+                let to = hi + forward;
+                if high.below(from) || to.below(low) {
+                    continue;
+                }
+                for z in coord(from.z)..=coord(to.z) {
+                    for y in coord(from.y)..=coord(to.y) {
+                        for x in coord(from.x)..=coord(to.x) {
+                            let cell = cell_index(x as u32, y as u32, z as u32);
+                            let mut next = self.heads[cell as usize];
+                            while next >= START as i32 {
+                                let id = next as usize;
+                                next = self.next[id];
+                                let d = self.bodies[id];
+                                if d.old.max(d.p).below(lo) || hi.below(d.old.min(d.p)) {
+                                    continue;
+                                }
+                                let k0 = id - START;
+                                let hit = &mut self.found[k0];
+                                for (a, b, c) in [(k, k + 1, k + NX), (k + 1, k + NX, k + NX + 1)] {
+                                    // Skip a face that already holds the drop.
+                                    if std::iter::once(&self.touches[k0]).chain(&self.ties[k0])
+                                        .any(|h| h.t <= 1.0 && (h.a, h.b) == (a, b)) {
+                                        continue;
+                                    }
+                                    let (t, wa, wb, wc, normal) = sweep(
+                                        &d, &self.bodies[a], &self.bodies[b], &self.bodies[c], RADIUS,
+                                    );
+                                    if t > 1.0 || t > hit.t + 1.0e-8 {
+                                        continue;
+                                    }
+                                    let (x, y, z) = (&self.bodies[a], &self.bodies[b], &self.bodies[c]);
+                                    let side = impact_side(x, y, z, t, normal);
+                                    let mut h = Touch { a, b, c, wa, wb, wc, normal, side, t, counted: false, segment: None, pierced: 0. };
+                                    if t < 1.0 && clear(&d, x, y, z, &h) {
+                                        // A graze can hide a later strike on this face.
+                                        // Check that time before using the final position
+                                        // to detect a pivot around a still contact point.
+                                        if let Some(next) = after_graze(&d, x, y, z, h) {
+                                            h = next;
+                                        } else if clear(&d, x, y, z, &refreshed(&d, x, y, z, &h)) {
+                                            continue;
+                                        }
+                                    }
+                                    // Keep grid order for ties at the effective impact.
+                                    let tied = same_impact_time(&self.bodies, &d, &h, hit);
+                                    let earlier = h.t < hit.t && !tied;
+                                    if earlier || tied {
+                                        // The first projection can erase the difference between
+                                        // a crossing and a path around the tip.
+                                        h.pierced = crossed_side(&d, x, y, z, &h);
+                                        let area = (wide(y.p) - wide(x.p)).cross(wide(z.p) - wide(x.p));
+                                        if area.dot(area) == 0. {
+                                            h.segment = segment_crossing(&d, x, y, z, h.t);
+                                        }
+                                        let ties = &mut self.tied[k0];
+                                        if earlier {
+                                            *hit = h;
+                                            ties.clear();
+                                        } else {
+                                            // Parallel faces at impact can move apart.
+                                            // Keep each for the refinement passes.
+                                            ties.push(h);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut any = false;
+        for k in 0..n - START {
+            if self.found[k].t > 1.0 { continue; }
+            any = true;
+            if first { self.touches[k] = self.found[k]; } else { self.ties[k].push(self.found[k]); }
+            self.ties[k].append(&mut self.tied[k]);
+        }
+        any
+    }
     fn contacts(&mut self, count: bool) {
         for pair in &self.pairs {
             let (left, right) = self.bodies.split_at_mut(pair.a);
@@ -407,6 +582,247 @@ impl World {
                     let key = if a.kind == HAIR { 2 } else { b.kind as usize };
                     self.hits[key] += 1;
                 }
+            }
+        }
+    }
+    // Follow the closest point over up to eight edges. A vertex or
+    // collapsed neighbor can have multiple equally short routes.
+    // Keep the first closest face unless an adjacent wall was crossed
+    // at the same distance. In that case retain the floor as well.
+    fn slide(&self, i: usize, original: Touch) -> (Touch, bool) {
+        let d = wide(self.bodies[i].p);
+        let at = |k: usize| wide(self.bodies[k].p) - d;
+        let flat = |a, b, c| {
+            let n = (at(b) - at(a)).cross(at(c) - at(a));
+            n.dot(n) == 0.0
+        };
+        // The dual of the grid is hexagonal. Ring r has at most
+        // 3r faces, so eight rings plus the original fit in 109.
+        let mut queue = [(original.a, original.b, original.c, original.side); 109];
+        let (mut start, mut end) = (0, 1);
+        let mut active = original;
+        let mut paired = false;
+        let mut best = f64::INFINITY;
+        for _ in 0..8 {
+            let limit = end;
+            for index in start..limit {
+                let (a, b, c, side) = queue[index];
+                let (q, u, v, w) = nearest(at(a), at(b), at(c));
+                if index == 0 { best = q.dot(q); }
+                let interior = u > 0.0 && v > 0.0 && w > 0.0;
+                if interior && (index != 0 || side == 0.0) { continue; }
+                let collapsed = flat(a, b, c);
+                let vertex = u == 1.0 || v == 1.0 || w == 1.0;
+                let mut check = |x, y, z, on_edge: bool| {
+                    if queue[..end].iter().any(|&(j, k, _, _)| (j, k) == (x, y)) {
+                        return;
+                    }
+                    // A drop can finish beyond a different floor edge
+                    // after crossing the wall. Check that wall too.
+                    if interior || !on_edge && !collapsed {
+                        // A folded neighbor can cut across the interior
+                        // of the floor in projection. Check the finite
+                        // crossing even if the floor remains closer.
+                        let n = (at(y) - at(x)).cross(at(z) - at(x));
+                        let signed = n.dot(at(x)) * side as f64;
+                        if paired || signed >= 0.0 && signed * signed >= n.dot(n) * (RADIUS as f64).powi(2) {
+                            return;
+                        }
+                        let (a, b, c) = (&self.bodies[x], &self.bodies[y], &self.bodies[z]);
+                        let mut wall = Touch { a: x, b: y, c: z, side: -side, segment: None, pierced: 0., ..original };
+                        let reached = if signed < 0.0 && crossed(&self.bodies[i], a, b, c, &wall) {
+                            true
+                        } else {
+                            // The floor projection may lie on another
+                            // edge while the wall still overlaps the drop.
+                            let (q, u, v, w) = nearest(at(x), at(y), at(z));
+                            // At an exposed rim, use the radial correction
+                            // from the finite feature, not its plane.
+                            if signed < 0.0 || u == 0. || v == 0. || w == 0. { wall.side = 0.; }
+                            q.dot(q) < (RADIUS as f64).powi(2)
+                        };
+                        if reached && winding(a, b, c, original.t).is_some() {
+                            // An overlap smaller than one rounded impulse
+                            // must not mask a second wall in this pass.
+                            let next = self.side_touch(i, wall);
+                            if clear(&self.bodies[i], a, b, c, &next) { return; }
+                            active = wall;
+                            paired = true;
+                        }
+                        return;
+                    }
+                    let (p, wa, wb, wc) = nearest(at(x), at(y), at(z));
+                    let distance = p.dot(p);
+                    let shared = index == 0 && distance == best && !paired
+                        && !collapsed && !flat(x, y, z) && side != 0.0
+                        && distance >= (RADIUS as f64).powi(2) && (p - q).dot(p - q) < 1.0e-24;
+                    if distance > q.dot(q) || (distance == q.dot(q) && !shared
+                        && !(vertex || collapsed || flat(x, y, z))) {
+                        return;
+                    }
+                    // Adjacent windings alternate until a collapse
+                    // destroys the orientation of the new triangle.
+                    let intact = side != 0.0 && winding(
+                        &self.bodies[x], &self.bodies[y], &self.bodies[z], original.t,
+                    ).is_some();
+                    let next = if intact { -side } else { 0.0 };
+                    // A tied vertex can lead to other faces in the fan
+                    // even if this neighbor is also a candidate wall.
+                    if !shared || vertex {
+                        queue[end] = (x, y, z, next);
+                        end += 1;
+                    }
+                    if distance < best || shared {
+                        let mut candidate = Touch {
+                            a: x, b: y, c: z, side: next, segment: None, pierced: 0.,
+                            wa: wa as f32, wb: wb as f32, wc: wc as f32, ..original
+                        };
+                        // The drop can go around the rim of a folded
+                        // neighbor. Enforce its winding only if the center
+                        // passed through the finite face.
+                        let (drop, a, b, c) = (&self.bodies[i], &self.bodies[x],
+                            &self.bodies[y], &self.bodies[z]);
+                        let crossed_wall = crossed(drop, a, b, c, &candidate);
+                        if !crossed_wall {
+                            if distance >= (RADIUS as f64) * (RADIUS as f64) { return; }
+                            if distance > 1.0e-24 {
+                                let n = p.unit() * -1.0;
+                                candidate.side = 0.0;
+                                candidate.normal = V { x: n.x as f32, y: n.y as f32, z: n.z as f32 };
+                            }
+                        }
+                        best = distance;
+                        active = candidate;
+                        paired = crossed_wall && next != 0.0 && index == 0;
+                    }
+                };
+                let all = interior || collapsed || (index == 0 && side != 0.);
+                if b == a + 1 {
+                    let k = a;
+                    if all || u == 0.0 { check(k + 1, k + NX, k + NX + 1, u == 0.0); }
+                    if (all || v == 0.0) && k % NX > 0 { check(k, k + NX - 1, k + NX, v == 0.0); }
+                    if (all || w == 0.0) && k >= NX { check(k - NX + 1, k, k + 1, w == 0.0); }
+                } else {
+                    let k = a - 1;
+                    if (all || u == 0.0) && k + 2 * NX < SHEET { check(k + NX, k + NX + 1, k + 2 * NX, u == 0.0); }
+                    if (all || v == 0.0) && k % NX + 2 < NX { check(k + 1, k + 2, k + NX + 1, v == 0.0); }
+                    if all || w == 0.0 { check(k, k + 1, k + NX, w == 0.0); }
+                }
+            }
+            if end == limit { break; }
+            start = limit;
+        }
+        (active, paired)
+    }
+
+    fn resolve_touch(&mut self, i: usize, original: Touch, first: bool) -> bool {
+        if first { return self.apply_touch(i, original, true); }
+        let (h, paired) = self.slide(i, original);
+        // A closer endpoint on the next face does not undo a
+        // crossing through the finite face we started on.
+        let p = &self.bodies;
+        if (h.a, h.b) != (original.a, original.b) {
+            let (a, b, c) = (&p[original.a], &p[original.b], &p[original.c]);
+            let at = |q: &Body| wide(q.p) - wide(p[i].p);
+            let (x, y, z) = (at(a), at(b), at(c));
+            if crossed(&p[i], a, b, c, &original)
+                || ((original.pierced != 0. || original.segment.is_some()) && retained(&original, nearest(x, y, z).0, (y-x).cross(z-x))) {
+                return self.apply_touch(i, original, false);
+            }
+        }
+        if !paired { return self.apply_touch(i, h, false); }
+
+        // A wall can drive the drop below the floor. Once it is back
+        // over the floor interior, the edge walk alone loses the wall.
+        // Keep both constraints until they agree or the budget runs out.
+        let mut moved = false;
+        for _ in 0..14 {
+            let wall = self.press_side(i, h);
+            let floor = self.press_side(i, original);
+            moved |= wall || floor;
+            if !wall && !floor { break; }
+        }
+        moved
+    }
+
+    // Both finite faces were reached. A correction from one can
+    // project the endpoint past a vertex of the other. Keep both
+    // incoming sides while solving this pair, unless a face collapses.
+    fn press_side(&mut self, i: usize, h: Touch) -> bool {
+        self.apply_touch(i, self.side_touch(i, h), true)
+    }
+
+    fn side_touch(&self, i: usize, mut h: Touch) -> Touch {
+        let p = &self.bodies;
+        let (a, b, c) = (&p[h.a], &p[h.b], &p[h.c]);
+        if h.side == 0. || winding(a, b, c, h.t).is_none() {
+            return refreshed(&p[i], a, b, c, &h);
+        }
+        let point = |v: &Body| wide(v.p) - wide(p[i].p);
+        let (x, y, z) = (point(a), point(b), point(c));
+        let (_, u, v, w) = nearest(x, y, z);
+        let n = (y - x).cross(z - x).unit() * h.side as f64;
+        h.normal = V { x: n.x as f32, y: n.y as f32, z: n.z as f32 };
+        (h.wa, h.wb, h.wc) = (u as f32, v as f32, w as f32);
+        h
+    }
+
+    fn apply_touch(&mut self, i: usize, h: Touch, first: bool) -> bool {
+        let (sheet, drops) = self.bodies.split_at_mut(i);
+        let (ab, c) = sheet.split_at_mut(h.c);
+        let (a, b) = ab.split_at_mut(h.b);
+        let (d, a, b, c) = (&mut drops[0], &mut a[h.a], &mut b[0], &mut c[0]);
+        if first {
+            project_face(d, a, b, c, &h, &mut self.sample)
+        } else {
+            press(d, a, b, c, &h, &mut self.sample)
+        }
+    }
+
+    fn resolve_faces(&mut self) {
+        self.refine(true);
+        // A contact at the start of the tick can hide a later strike on
+        // another face, and a correction can push a drop into one. Sweep
+        // the corrected paths too, and solve old and new contacts together.
+        for _ in 1..SWEEPS {
+            if !self.search(false) { break; }
+            self.refine(false);
+        }
+    }
+
+    // Cancel the inward displacement at each first impact. Later
+    // reactions can disturb earlier contacts, so refine the whole set
+    // together, counting each drop once. Stop early at rest. A contact
+    // on a corrected path only has to be clear where the drop ends,
+    // since the drop may have passed around a rim.
+    fn refine(&mut self, first: bool) {
+        // A new face can hide a later one even if it needs no correction.
+        for (again, h) in self.again.iter_mut().zip(&self.found) { *again = h.t <= 1.0; }
+        for pass in 0..8 {
+            let mut changed = false;
+            for i in START..self.bodies.len() {
+                let h = self.touches[i - START];
+                if h.t > 1.0 {
+                    continue;
+                }
+                let mut moved = self.resolve_touch(i, h, first && pass == 0);
+                for j in 0..self.ties[i - START].len() {
+                    let tie = self.ties[i - START][j];
+                    // Parallel contacts can separate before the end
+                    // of the tick. Each tests its own remaining gap.
+                    moved |= self.resolve_touch(i, tie, first && pass == 0);
+                }
+                if moved {
+                    changed = true;
+                    self.again[i - START] = true;
+                    if !h.counted {
+                        self.hits[0] += 1;
+                        self.touches[i - START].counted = true;
+                    }
+                }
+            }
+            if pass > 0 && !changed {
+                break;
             }
         }
     }
@@ -427,6 +843,8 @@ impl World {
         self.contacts(false);
         self.constraints(true);
         self.contacts(false);
+        self.faces();
+        self.resolve_faces();
     }
     fn write(&mut self) {
         for i in 0..self.bodies.len() {

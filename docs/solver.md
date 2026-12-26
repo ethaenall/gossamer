@@ -13,7 +13,117 @@ The [solver](../solver/world.rt) advances all three materials at 120 Hz. Water e
 
 Water uses short-range repulsion, cohesion, and tangential drag. The [surface shader](../src/water.js) smooths particle depths in screen space, then uses the surface normal to refract the scene and reflect the studio lights. Twelve simulated guides drive 96 visible fibers. The cloth’s texture stays attached to its rest coordinates.
 
-This is a small position-based model. It can leak through overstretched cloth, and the sheet has no self-collision. It approximates liquid behavior without solving an incompressible pressure field. Wetness darkens the fabric. There is no absorption model. The simulation removes drops that fall below the scene or leave its bounds. At 1,200 active drops it recycles slots. The stats panel counts these separately.
+This is a small position-based model. The sheet has no self-collision. It approximates liquid behavior without solving an incompressible pressure field. Wetness darkens the fabric. There is no absorption model. The simulation removes drops that fall below the scene or leave its bounds. At 1,200 active drops it recycles slots. The stats panel counts these separately.
+
+## When a drop crosses a moving face
+
+The point constraints can miss a drop passing through the middle of a stretched
+triangle. [The grid search](../solver/world.rt) covers both halves of each cloth
+square from the old positions to the end of the link and point projections. A drop is stored at
+its predicted end, so the search extends the swept box by the radius (0.062)
+and the farthest a drop moved along each axis. A second box test checks that
+particular drop's path.
+
+[The contact test](../solver/contact.rt) follows straight paths over that tick.
+In the drop's frame, find the closest point on the triangle. If that point is
+outside the sphere, its normal gives a separating plane. Advance until the first
+vertex could reach that plane at the sphere. A fast corner can make this bound
+very short. The solver can also use a turning plane, checking a quadratic bound
+at each vertex. If 256 advances leave time unresolved, check the radius
+equations for the vertices, edge lines and plane. Split each polynomial at
+its derivative roots and test the finite triangle at the candidates. This
+fallback also handles a face that separates at the start and comes back.
+For an initial overlap, split at the starting distance too. A short dip
+below that distance can occur between two radius crossings.
+
+Each drop keeps the first contact needing a reaction. A separating overlap
+with no inward correction does not hide a later impact. Check clearance
+at both the original point and the final closest point. A face can rotate
+into the drop while its original contact point stays still.
+When a graze needs no initial impulse, check later radius crossings on the
+same triangle before attributing a final overlap to the graze. Another
+corner can enter and leave the sphere before the tick ends. A face can
+also pivot into the drop after sliding along an edge at exactly one
+radius. When normal speed vanishes, compare the open intervals on
+both sides to date the entry before comparing competing contacts.
+
+Compare times in double precision. Times within 1e-14 ticks keep grid order.
+A shallow approach amplifies distance error. For times up to 1e-8 ticks
+apart, also treat them as simultaneous if either triangle is within 1e-15
+scene units of the radius at the other impact time.
+Project each tied contact in grid order, using the remaining gap. Even
+parallel faces can move at different speeds after a simultaneous impact.
+The closest point on a collapsed face comes from its edges. If several
+vertices or edges coincide at impact, use the one approaching fastest.
+For a coincident start with no normal motion, orient the largest normal
+component toward the positive axis so both halves of a flat sheet agree.
+Measure depth relative to the drop before rounding the impulse. Cancel the
+inward displacement at the point of impact even if the drop has moved over
+a shared edge. To correct any remaining penetration, find the closest point
+again. The triangle's winding carries the incoming side through rotation,
+unless the face collapses or contact is tangent to the face. When a turning
+edge leaves the drop over the interior and the old normal gives no side,
+push toward the nearer side of the plane.
+The inverse mass of each vertex enters with the square
+of its barycentric weight. The two smaller weights get integer shares rounded
+toward zero. The largest gets the remainder. A pin's support takes its share.
+The inspector reports the sum of all three reactions. Up to seven more
+projection passes revisit the contacts together. If a drop has moved over
+a shared edge, follow closer triangles for up to eight edges on each pass.
+Several faces at a vertex or a collapsed triangle can have the same
+distance. Explore these branches breadth first. The eight rings contain
+at most 108 neighbors. Keep the original constraint until a closer face
+is found. Carry winding onto an open neighbor only if the center
+crossed that finite face. If the drop went around a rim instead, a
+nearby wall can still push the drop away on its current side. Keep the
+original constraint if the center crossed the first finite face and
+finished on the wrong side. Test the triangle at roots of the moving
+plane's signed volume. If the face folds, a sign change at zero area
+can reverse its winding without a crossing. Track crossings on the
+open intervals on either side of the collapse. Cancel a common linear
+factor in the moving normal before checking the volume. This also finds
+a crossing at the instant the triangle shrinks to a line. When the closest
+point is inside the face but the retained winding points through it,
+use the nearer side unless the center crossed the finite triangle.
+The same rule applies after a collapse or when a rotating edge
+passes underneath a drop that first touched the rim. A center that
+crossed the triangle and one that went around its tip can have the
+same position after the first correction. Record the finite crossing
+before moving the drop. Retain the incoming side if the first projection
+leaves the drop on the wrong side of a turning face, even when the
+unsigned gap exceeds one radius. If the face collapsed during
+the tick, use the side established by the crossing relative to the
+reopened face. Its winding at first contact may no longer apply.
+For an adjacent wall crossed after the first impact, keep both contacts
+even when their closest points coincide at a vertex or the floor
+projection stays in the first triangle. Check all three edges for
+crossings even if the closest floor point ends on another edge. For a
+same-side overlap at an exposed tip, push radially from that tip. Alternate the two
+projections up to 14 times locally, keeping each side while its face
+stays open. Correcting either constraint can reopen the other.
+For a rotating segment, check for a center crossing using squared
+distance, even when the final gap is less than a radius. Two finite
+crossings restore the original side. The moving line's cross product
+is quadratic, so its derivatives at two distinct roots are opposite.
+Repeated observations of one root count only once. If an open face
+closes at the end of the tick, remove the terminal zero of its normal
+and count finite crossings on the open face. For a segment, save the
+crossing direction before projecting, just as for an open face. Count each corrected
+drop once, even when several passes move it.
+
+Run `node --test tests/swept-cloth.test.mjs` after `npm run kernel`. The regular
+suite includes the stretched sheet, the nearby miss and a seeded comparison
+with the [independent reference](../tools/swept-cloth.mjs). The test checks
+the hit time, weights and normal. The search uses floating-point tolerances.
+Very close grazes can be sensitive to rounding.
+
+A drop can meet a second face after its first impact, or be pushed into
+one. Sweep each corrected path again, up to five more times, and keep the
+drop clear of every face it has met. Later contacts only keep the drop
+clear where it ends, since its straight path can pass beside a rim. A
+tightly folded sheet can still have unresolved contacts after the last
+pass. Of 775,991 drops that met a random fold, two ended behind a face
+and 300 ended more than 0.001 inside the radius.
 
 ## Measurements
 
@@ -69,7 +179,7 @@ For a separate CPU measurement, `npm run bench` timed two simulation steps plus 
 | Lift the corner | 0 | −0.139 | 17,359 |
 | Lift the corner and pull the hair | 0 | −0.101 | 1,305 |
 
-The x coordinate is in scene units at the final tick. Contacts count point pairs on the first projection of each of the final 149 ticks. The change in x measures the water's response to the hair. With the corner up, the cloth’s mean height was −0.068 with water and −0.028 dry. Counts only include drops that crossed the simulation bounds by the cutoff. Some drops were still in flight.
+The x coordinate is in scene units at the final tick. The water–hair column counts point pairs on the first projection of each of the final 149 ticks. The live water–cloth count also includes one per drop corrected by a swept face in that tick. The change in x measures the water's response to the hair. With the corner up, the cloth’s mean height was −0.068 with water and −0.028 dry. Counts only include drops that crossed the simulation bounds by the cutoff. Some drops were still in flight.
 
 ## Verification
 
@@ -81,11 +191,11 @@ Click **Open Rattle** to pause on a real water contact. The ring marks the midpo
 
 **Save stats** includes `contactHistory` with up to 240 rows in tick order. Each row gives the tick, the other material, both signed values and their net. Quiet ticks have `null` in all four reading fields. Pausing adds no ticks. Reset clears the recording and excludes the setup ticks.
 
-1. [Contact.antt](../proofs/Contact.antt) defines six small expression trees and an interpreter over mathematical integers. It proves cancellation, transfer, exact integer bounds, ideal mass weighting for the three moving material pairs, grid and mesh bounds, and two water accounting identities.
+1. [Contact.antt](../proofs/Contact.antt) defines six small expression trees and an interpreter over mathematical integers. It proves cancellation, including a drop and three rounded cloth shares, transfer, exact integer bounds, ideal mass weighting for the three moving material pairs, grid and mesh bounds, and two water accounting identities.
 2. Every build runs Open Rattle’s `antt check --no-cache`. Then `antt nf` evaluates the tuple of six expressions. [The translator](../tools/laws.mjs) accepts only the listed constructors and checks every output body against [the contracted Rattle implementation](../rattle/src/main.rt). The six functions in `.build/verification/rules.rt` go into both the browser solver and the native replay.
 3. The [Rattle crate](../rattle/) separately states the preconditions and results on machine integers. [Its proofs](../rattle/proofs/Lib.antt) answer 45 compiler obligations, including intermediate overflow, casts, caller preconditions and return values. The native example combines one impulse exchange, the last legal indices and a full water pool. Its exit status must be zero.
 
-The standalone AnTT check admitted 24 declarations with zero rejections or holes. That count includes definitions. Its trusted base includes AnTT and the native natural-number extension. The normalizer can reuse a local cache. The browser also trusts the translator, Rust compiler and WebAssembly engine. The float integrator, detection, quantization, caller behavior and display remain outside these proofs. The ledger checks the actual count at runtime.
+The standalone AnTT check admitted 29 declarations with zero rejections or holes. That count includes definitions. Its trusted base includes AnTT and the native natural-number extension. The normalizer can reuse a local cache. The browser also trusts the translator, Rust compiler and WebAssembly engine. The float integrator, detection, quantization, caller behavior and display remain outside these proofs. The ledger checks the actual count at runtime.
 
 ### Run the checks
 
@@ -99,7 +209,7 @@ npm run proof
 npm test
 ```
 
-Setup fetches [the pinned Open Rattle source](https://github.com/openrattleorg/rattle/tree/b6352c5a055c1876b436618c859d4ed9afc05c61/antt) and builds AnTT in `.build/` with nightly-2026-08-15. For an existing build, set `OPENRATTLE` to its checkout root and `ANTT` to the absolute checker path. The proof command also verifies that reversed reaction, grid stride 49 and missed recycling each fail their corresponding theorem.
+Setup fetches [the pinned Open Rattle source](https://github.com/openrattleorg/rattle/tree/b6352c5a055c1876b436618c859d4ed9afc05c61/antt) and builds AnTT in `.build/` with nightly-2026-08-15. For an existing build, set `OPENRATTLE` to its checkout root and `ANTT` to the absolute checker path. The proof command also verifies that a reversed reaction, a missing cloth share, grid stride 49 and missed recycling each fail their corresponding theorem.
 
 ### Bazel on x86-64 Linux
 
