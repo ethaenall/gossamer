@@ -1,9 +1,12 @@
 -- Each interior face moves height from one column to another.
 -- The list may visit faces in any order, including overlapping cells.
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌≤◌
 use native.Int as I
 from native.Int use ℤ, 𝟘, ◌+◌
+from native.Decide use ℕ_discrete
 from std.List use List, [], ◌∷◌
-from std.Path use refl, ◌≡◌
+from std.Logic use ite, if_pos, if_neg
+from std.Path use refl, ◌≡◌, ◌∙◌
 from gossamer.Contact use push, pull, eval, balance
 
 abbrev pub net : List (ℤ × ℤ) → ℤ
@@ -16,3 +19,66 @@ closed (f ∷ fs) = omega (I.linear, balance f.0 f.1, closed fs)
 
 pub unchanged : (initial : ℤ) (faces : List (ℤ × ℤ)) → initial + net faces ≡ initial
 unchanged initial faces = omega (I.linear, closed faces)
+
+-- The tank itself. Cell k holds h k, and the water is the first n cells.
+abbrev pub volume : ℕ → (ℕ → ℤ) → ℤ
+volume zero h = 𝟘
+volume (suc n) h = volume n h + h n
+
+-- h[i] += v
+abbrev pub raise : (ℕ → ℤ) → ℕ → ℤ → ℕ → ℤ
+raise h i v k = ite (ℕ_discrete k i) (h k + v) (h k)
+
+-- One face (i, j, slope, inertia), as transfer in ocean/sea.rt:
+-- h[i] += pull(slope, inertia), then h[j] += push(slope, inertia).
+abbrev pub move : (ℕ → ℤ) → (ℕ × ℕ × ℤ × ℤ) → ℕ → ℤ
+move h t = raise (raise h t.0 (eval t.2 t.3 𝟘 pull)) t.1 (eval t.2 t.3 𝟘 push)
+
+abbrev pub sweep : (ℕ → ℤ) → List (ℕ × ℕ × ℤ × ℤ) → ℕ → ℤ
+sweep h [] = h
+sweep h (t ∷ ts) = sweep (move h t) ts
+
+-- Both cells of every face lie in the tank.
+abbrev pub within : ℕ → List (ℕ × ℕ × ℤ × ℤ) → Type 0
+within n [] = Unit
+within n (t ∷ ts) = (t.0 < n) × (t.1 < n) × within n ts
+
+-- A cell at or past n is not counted.
+pub beyond : (n : ℕ) (h : ℕ → ℤ) (i : ℕ) (v : ℤ) → n ≤ i →
+    volume n (raise h i v) ≡ volume n h
+beyond zero h i v past = refl
+beyond (suc n) h i v past =
+    let rest : n ≤ i = omega in
+    let apart : ¬ (n ≡ i) = omega in
+    omega (I.linear, beyond n h i v rest, if_neg (ℕ_discrete n i) apart (h n + v) (h n))
+
+-- A cell below n is counted once.
+pub counted : (n : ℕ) (h : ℕ → ℤ) (i : ℕ) (v : ℤ) → i < n →
+    volume n (raise h i v) ≡ volume n h + v
+counted zero h i v below = absurd omega
+counted (suc n) h i v below = elim (ℕ_discrete n i) [
+  | yes same ↦
+      let past : n ≤ i = omega in
+      omega (I.linear, beyond n h i v past, if_pos (ℕ_discrete n i) same (h n + v) (h n))
+  | no apart ↦
+      let lower : i < n = omega in
+      omega (I.linear, counted n h i v lower, if_neg (ℕ_discrete n i) apart (h n + v) (h n))
+]
+
+-- Two cells in the tank and two amounts that cancel.
+pub paired : (n : ℕ) (h : ℕ → ℤ) (i j : ℕ) (lost gained : ℤ) → i < n → j < n →
+    gained + lost ≡ 𝟘 → volume n (raise (raise h i lost) j gained) ≡ volume n h
+paired n h i j lost gained li lj cancel =
+    omega (I.linear, counted n (raise h i lost) j gained lj, counted n h i lost li, cancel)
+
+-- Any list of transfers inside the tank leaves the sum of the heights alone.
+pub conserved : (n : ℕ) (h : ℕ → ℤ) (ts : List (ℕ × ℕ × ℤ × ℤ)) → within n ts →
+    volume n (sweep h ts) ≡ volume n h
+conserved n h [] ok = refl
+conserved n h (t ∷ ts) ok =
+    conserved n (move h t) ts ok.2 ∙
+      paired n h t.0 t.1 _ _ ok.0 (omega ok.1) (omega (I.linear, balance t.2 t.3))
+
+-- Two cells, a repeated face and a transfer to the same cell.
+pub reachable : (s d : ℤ) → within 2 ((0, 1, s, d) ∷ (1, 1, s, d) ∷ (0, 1, s, d) ∷ [])
+reachable s d = (omega, omega, (omega, omega, (omega, omega, tt)))

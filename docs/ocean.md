@@ -18,7 +18,11 @@ The moon starts 11 units above the mean surface and falls under constant acceler
 
 Each face receives two signed integers. One comes from the height gradient and the other from the damped flow. The same AnTT-generated `push` and `pull` functions that exchange a contact impulse in Catch the Spill now move height between columns. One height unit is 1/65,536 of a scene unit. Every column covers the same area.
 
-[AnTT](../proofs/Ocean.antt) proves by induction that the net change from any list of paired transfers is zero over the integers. The WebAssembly build checks integer overflow and narrows the pair with checked conversions. Tests separately sum the actual heights. Neither the proof nor a zero sum establishes that all the right faces were visited or that wave heights are physically accurate.
+[AnTT](../proofs/Ocean.antt) proves that the sum of the heights stays the same for any starting heights and any list of transfers between cells in the tank. The model follows [`transfer` in sea.rt](../ocean/sea.rt). It adds `pull` to cell `i`, then `push` to cell `j`. The cells may coincide and the list may repeat or skip faces. The ocean passes the slope and inertia without clamping them. The proof uses `balance`, which holds for all mathematical integers and needs no bound on either input.
+
+The build generates `push` and `pull` from the terms in the proof. The rest of the model is handwritten. We rely on reading the two face loops to check that the indices stay in the tank. The proof takes the integer inputs as given and leaves the float calculations unchecked.
+
+The WebAssembly build checks indices and integer overflow. It converts the results of `push` and `pull` to 32-bit integers with `i32::try_from`. A trap on the second write can leave the first write in place, so conservation applies to ticks that complete. Tests separately sum the actual heights. Neither the proof nor a zero sum establishes that all the right faces were visited or that wave heights are physically accurate.
 
 This is a linear wave tank with a prescribed impact, in scene units. The body does not react to the fluid. A single height per column cannot represent breaking water, rock fracture, vaporization or planetary gravity.
 

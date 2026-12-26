@@ -40,7 +40,7 @@ Follow [Build from source](README.md#build-from-source). The first setup downloa
 | Open Rattle | [Contact](proofs/Contact.antt), [Ocean](proofs/Ocean.antt), [contracts](rattle/src/main.rt) | `npm run proof` |
 | Performance | [Scale experiment](tools/scale.mjs), [build and memory](tools/profile.mjs) | `npm run scale` or `npm run profile` |
 
-Run `npm run check` for the proofs, simulation tests and both offline builds. It also checks that AnTT rejects three deliberately broken rules and a face reaction missing its last share. The browser tests are separate. With Chrome installed, run `npm run browser:moon` or `npm run browser` for desktop and touch emulation. For a draft created before these combined checks, follow the commands in its description.
+Run `npm run check` for the proofs, simulation tests and both offline builds. It also checks that AnTT rejects deliberately broken contact and ocean rules. The browser tests are separate. With Chrome installed, run `npm run browser:moon` or `npm run browser` for desktop and touch emulation. For a draft created before these combined checks, follow the commands in its description.
 
 ## What helps a reviewer
 
