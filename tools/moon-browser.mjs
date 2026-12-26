@@ -57,6 +57,8 @@ try {
       assert.ok(before.equals(await view()), 'Left should undo the orbit');
       assert.equal(await page.evaluate(() => lab.sea.tick), 0);
       await page.keyboard.press('Tab');
+      assert.ok(await page.locator('#sliceToggle').evaluate((el) => el === document.activeElement));
+      await page.keyboard.press('Tab');
       assert.ok(await page.locator('#check').evaluate((el) => el === document.activeElement));
       await canvas.press('ArrowRight');
       await canvas.press('Shift+Equal');
