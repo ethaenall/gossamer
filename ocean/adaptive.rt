@@ -1,0 +1,496 @@
+// A tile spans 32 fine columns. Every coarse height is a signed sum in
+// fine units. In either resolution a face stores flux per fine step.
+const TILE: usize = 32;
+const REFINE: i32 = 1536;
+const QUIET: i32 = 1024;
+
+// A lane becomes an input again when two lanes are added with push
+// or pull. Check the generated rules' operand contract on both paths.
+#[inline(always)]
+fn rate(slope: i64, drag: i64) -> i64 {
+    const LIMIT: u64 = 8_388_607;
+    assert!(slope.unsigned_abs() <= LIMIT && drag.unsigned_abs() <= LIMIT);
+    let q = push(slope, drag);
+    assert!(q.unsigned_abs() <= LIMIT);
+    q
+}
+
+#[derive(Default, Clone, Copy)]
+struct Tile {
+    fine: bool,
+    quiet: u8,
+}
+
+pub struct Tiles {
+    n: usize,
+    x: f32,
+    clock: u32,
+    mask: Vec<Tile>,
+    h: Vec<i32>,
+    east: Vec<i32>,
+    south: Vec<i32>,
+    head: Vec<i32>,
+}
+
+fn children(total: i32) -> [i32; 4] {
+    let m = total.div_euclid(4);
+    let r = total.rem_euclid(4);
+    [
+        m + (r > 0) as i32,
+        m + (r > 1) as i32,
+        m + (r > 2) as i32,
+        m,
+    ]
+}
+
+fn center_flow(a: i32, b: i32) -> i32 {
+    ((a as i64 + b as i64) / 2) as i32
+}
+
+impl Tiles {
+    fn supports(n: usize, x: f32) -> bool {
+        (64..=1024).contains(&n) && n % (2 * TILE) == 0 && x.abs() <= 12.
+    }
+
+    pub fn new(n: usize, x: f32) -> Self {
+        assert!(Self::supports(n, x));
+        // The pressure is even in z. The flux through the middle is
+        // zero and each southern row mirrors its northern counterpart.
+        let cells = n * n / 2;
+        Self {
+            n,
+            x,
+            clock: 0,
+            mask: vec![Tile::default(); cells / (TILE * TILE)],
+            h: vec![0; cells],
+            east: vec![0; cells],
+            south: vec![0; cells],
+            head: vec![0; cells],
+        }
+    }
+
+    pub fn active(&self) -> usize {
+        2 * TILE * TILE * self.mask.iter().filter(|t| t.fine).count()
+    }
+
+    fn start(&self, tile: usize) -> usize {
+        let across = self.n / TILE;
+        (tile / across * self.n + tile % across) * TILE
+    }
+
+    fn resize(&mut self, tile: usize, fine: bool) {
+        if self.mask[tile].fine == fine {
+            return;
+        }
+        let (n, base) = (self.n, self.start(tile));
+        // Keep both outer face velocities. Only the interior faces
+        // disappear. Recover them from the surrounding flow at promotion.
+        for y in (0..TILE).step_by(2) {
+            for x in (0..TILE).step_by(2) {
+                let k = base + y * n + x;
+                let slots = [k, k + 1, k + n, k + n + 1];
+                if fine {
+                    let h = children(self.h[k]);
+                    for j in 0..4 {
+                        self.h[slots[j]] = h[j];
+                    }
+                    for i in [k, k + n] {
+                        let left = if i % n == 0 { 0 } else { self.east[i - 1] };
+                        self.east[i] = center_flow(left, self.east[i + 1]);
+                    }
+                    for i in [k, k + 1] {
+                        let top = if i < n { 0 } else { self.south[i - n] };
+                        self.south[i] = center_flow(top, self.south[i + n]);
+                    }
+                } else {
+                    let sum: i64 = slots.iter().map(|&i| self.h[i] as i64).sum();
+                    self.h[k] = i32::try_from(sum).unwrap();
+                }
+            }
+        }
+        self.mask[tile] = Tile { fine, quiet: 0 };
+    }
+
+    fn regrid(&mut self, steps: usize, dt: f32, dx: f32) {
+        // Protect the entire forcing footprint, including its first
+        // substep. Outside it, follow both height and momentum.
+        let t0 = self.clock as f32 * dt;
+        let t1 = (self.clock + steps as u32) as f32 * dt;
+        let impact = 8. * t1 * t1 >= 7. && 8. * t0 * t0 <= 15.;
+        let n = self.n;
+        // On grids below 256 the substep is fixed but a cell is
+        // wider. Trigger earlier so the front enters a fine tile
+        // before it travels a coarse block. Keep the same hysteresis.
+        let scale = n.min(256) as i32;
+        let high = REFINE * scale / 256;
+        let low = QUIET * scale / 256;
+        for tile in 0..self.mask.len() {
+            let base = self.start(tile);
+            let x = (base % n) as f32 * dx - 24.;
+            let z = (base / n) as f32 * dx - 24.;
+            let size = TILE as f32 * dx;
+            let forced = impact && z + size >= -4. && x + size >= self.x - 4. && x <= self.x + 4.;
+            let fine = self.mask[tile].fine;
+            let limit = if fine { low } else { high };
+            let stride = if fine { 1 } else { 2 };
+            // The loop below sees all east and south faces. Include
+            // incoming flow on the other two tile edges as well.
+            let west =
+                || base % n != 0 && (0..TILE).any(|y| self.east[base + y * n - 1].abs() > limit);
+            let north = || base >= n && (0..TILE).any(|x| self.south[base - n + x].abs() > limit);
+            let mut busy = forced || west() || north();
+            if !busy {
+                'scan: for y in (0..TILE).step_by(stride) {
+                    for x in (0..TILE).step_by(stride) {
+                        let k = base + y * n + x;
+                        let moving = if fine {
+                            self.east[k].abs().max(self.south[k].abs()) > limit
+                        } else {
+                            self.east[k + 1]
+                                .abs()
+                                .max(self.east[k + n + 1].abs())
+                                .max(self.south[k + n].abs())
+                                .max(self.south[k + n + 1].abs())
+                                > limit
+                        };
+                        if self.h[k].unsigned_abs() > limit as u32 * (stride * stride) as u32
+                            || moving
+                        {
+                            busy = true;
+                            break 'scan;
+                        }
+                    }
+                }
+            }
+            if busy {
+                self.resize(tile, true);
+                self.mask[tile].quiet = 0;
+            } else if fine {
+                self.mask[tile].quiet += 1;
+                if self.mask[tile].quiet >= 4 {
+                    self.resize(tile, false);
+                }
+            }
+        }
+    }
+
+    fn freeze(&mut self, dt: f32, dx: f32) {
+        self.head.copy_from_slice(&self.h);
+        let t = self.clock as f32 * dt;
+        let height = 11. - 8. * t * t;
+        let cap = 16. - height * height;
+        if cap <= 0. {
+            return;
+        }
+        let n = self.n;
+        let start = (0.5 - n as f32 * 0.5) * dx;
+        let radius = cap.sqrt();
+        let ix = |x: f32| ((x - start) / dx) as usize;
+        for j in ix(-radius)..n / 2 {
+            let z = start + j as f32 * dx;
+            for i in ix(self.x - radius)..=ix(self.x + radius) {
+                let x = start + i as f32 * dx - self.x;
+                let u = (cap - x * x - z * z).max(0.) / 16.;
+                self.head[j * n + i] += (65536. * 2.2 * 4. * u * u) as i32;
+            }
+        }
+    }
+
+    pub fn advance(&mut self) {
+        let steps = (self.n + 255) / 256;
+        let dt = 1. / (120. * steps as f32);
+        let dx = 48. / self.n as f32;
+        let c = 10. * dt / dx;
+        self.regrid(steps, dt, dx);
+        for step in 0..steps {
+            self.clock += 1;
+            self.freeze(dt, dx);
+            let span = if step + 1 == steps && steps % 2 == 1 {
+                1
+            } else {
+                2
+            };
+            self.integrate(c * c, dt, step % 2 == 0, span);
+        }
+    }
+
+    // Reuse frozen heads to expand coarse cells. The caller owns a
+    // separate full frame and may overwrite it immediately after reading.
+    pub fn frame(&mut self) -> &[i32] {
+        let n = self.n;
+        self.head.copy_from_slice(&self.h);
+        for tile in 0..self.mask.len() {
+            if self.mask[tile].fine {
+                continue;
+            }
+            let base = self.start(tile);
+            for y in (0..TILE).step_by(2) {
+                for x in (0..TILE).step_by(2) {
+                    let k = base + y * n + x;
+                    let [a, b, c, d] = children(self.h[k]);
+                    self.head[k] = a;
+                    self.head[k + 1] = b;
+                    self.head[k + n] = c;
+                    self.head[k + n + 1] = d;
+                }
+            }
+        }
+        &self.head
+    }
+
+    fn integrate(&mut self, gain: f32, dt: f32, first: bool, span: usize) {
+        let n = self.n;
+        let across = n / TILE;
+        let keep = 1. - 0.48 * dt;
+        let long = span as f32;
+        let hold = 1. - 0.48 * dt * long;
+        let coarse_gain = gain * long / 8.;
+        for tile in 0..self.mask.len() {
+            let base = self.start(tile);
+            let fine = self.mask[tile].fine;
+            let east = tile % across + 1 < across;
+            let south = tile + across < self.mask.len();
+            let same_x = east && self.mask[tile + 1].fine == fine;
+            let same_z = south && self.mask[tile + across].fine == fine;
+            if fine {
+                let width = if same_x { TILE } else { TILE - 1 };
+                for row in 0..TILE {
+                    let k = base + row * n;
+                    for i in k..k + width {
+                        fine_face(
+                            &self.head,
+                            &mut self.h,
+                            &mut self.east,
+                            i,
+                            i + 1,
+                            gain,
+                            keep,
+                        );
+                    }
+                    if row + 1 < TILE || same_z {
+                        for i in k..k + TILE {
+                            fine_face(
+                                &self.head,
+                                &mut self.h,
+                                &mut self.south,
+                                i,
+                                i + n,
+                                gain,
+                                keep,
+                            );
+                        }
+                    }
+                }
+            } else {
+                let width = if same_x { TILE } else { TILE - 2 };
+                for row in (0..TILE).step_by(2) {
+                    let k = base + row * n;
+                    for i in (k..k + width).step_by(2) {
+                        coarse_face(
+                            &self.head,
+                            &mut self.h,
+                            &mut self.east,
+                            i,
+                            1,
+                            n,
+                            coarse_gain,
+                            hold,
+                            first,
+                        );
+                    }
+                    if row + 2 < TILE || same_z {
+                        for i in (k..k + TILE).step_by(2) {
+                            coarse_face(
+                                &self.head,
+                                &mut self.h,
+                                &mut self.south,
+                                i,
+                                n,
+                                1,
+                                coarse_gain,
+                                hold,
+                                first,
+                            );
+                        }
+                    }
+                }
+            }
+            if east && !same_x {
+                seam(
+                    &self.head,
+                    &mut self.h,
+                    &mut self.east,
+                    base + TILE - 1,
+                    1,
+                    n,
+                    fine,
+                    gain,
+                    keep,
+                );
+            }
+            if south && !same_z {
+                seam(
+                    &self.head,
+                    &mut self.h,
+                    &mut self.south,
+                    base + (TILE - 1) * n,
+                    n,
+                    1,
+                    fine,
+                    gain,
+                    keep,
+                );
+            }
+        }
+    }
+}
+
+// Heads are frozen. A face contributes both sides of the checked
+// integer exchange before any other face can read a new height.
+#[inline(always)]
+fn fine_face(
+    head: &[i32],
+    h: &mut [i32],
+    flux: &mut [i32],
+    i: usize,
+    j: usize,
+    gain: f32,
+    keep: f32,
+) {
+    let slope = ((i64::from(head[i]) - i64::from(head[j])) as f32 * gain) as i64;
+    let drag = (flux[i] as f32 * keep) as i64;
+    let q = rate(slope, drag) as i32;
+    flux[i] = q;
+    h[i] += i32::try_from(pull(slope, drag)).unwrap();
+    h[j] += q;
+}
+
+// The mean difference is one fourth of the difference of the totals.
+// Twice the center spacing halves the per-step acceleration. Over two
+// steps update momentum once, then use that same rate in both passes.
+#[inline(always)]
+fn coarse_face(
+    head: &[i32],
+    h: &mut [i32],
+    flux: &mut [i32],
+    i: usize,
+    dir: usize,
+    along: usize,
+    gain: f32,
+    keep: f32,
+    first: bool,
+) {
+    let j = i + 2 * dir;
+    let a = i + dir;
+    let b = a + along;
+    if first {
+        let slope = ((i64::from(head[i]) - i64::from(head[j])) as f32 * gain) as i64;
+        for k in [a, b] {
+            flux[k] = rate(slope, (flux[k] as f32 * keep) as i64) as i32;
+        }
+    }
+    let (u, v) = (flux[a] as i64, flux[b] as i64);
+    h[i] += i32::try_from(pull(u, v)).unwrap();
+    h[j] += i32::try_from(push(u, v)).unwrap();
+}
+
+// A common edge replaces the coarse face. It has two fine lanes and a
+// center spacing of 1.5 fine widths. The coarse cell sees the opposite
+// total in each substep, including the first, before heads freeze again.
+fn seam(
+    head: &[i32],
+    h: &mut [i32],
+    flux: &mut [i32],
+    start: usize,
+    dir: usize,
+    along: usize,
+    fine_first: bool,
+    gain: f32,
+    keep: f32,
+) {
+    for k in (0..TILE).step_by(2) {
+        let edge = start + k * along;
+        let (first, coarse) = if fine_first {
+            (edge, edge + dir)
+        } else {
+            (edge + dir, edge - dir)
+        };
+        // Sample the coarse-side slope at the two lane centers.
+        // A purely tangential linear gradient must cause no normal
+        // flow. Each lane lies 1/4 coarse cell from the center.
+        let center = head[coarse] as f32;
+        let span = 2 * along;
+        let before = || center - head[coarse - span] as f32;
+        let after = || head[coarse + span] as f32 - center;
+        let slope = if k == 0 {
+            after()
+        } else if k + 2 == TILE {
+            before()
+        } else {
+            let (a, b) = (before(), after());
+            if a * b <= 0. {
+                0.
+            } else {
+                a.abs().min(b.abs()).copysign(a)
+            }
+        };
+        let mut amounts = [0i64; 2];
+        for lane in 0..2 {
+            let face = edge + lane * along;
+            let fine = first + lane * along;
+            let shift = if lane == 0 { -slope } else { slope };
+            let diff = center * 0.25 + shift / 16. - head[fine] as f32;
+            let slope = (diff * (gain * (2. / 3.))) as i64;
+            let drag = (flux[face] as f32 * keep) as i64;
+            // Signed toward the fine side, even on the west or north edge.
+            let q = rate(slope, if fine_first { -drag } else { drag });
+            flux[face] = i32::try_from(if fine_first { -q } else { q }).unwrap();
+            amounts[lane] = q;
+            h[fine] += i32::try_from(q).unwrap();
+        }
+        h[coarse] += i32::try_from(pull(amounts[0], amounts[1])).unwrap();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod browser {
+    use super::Tiles;
+    use std::cell::RefCell;
+
+    thread_local! { static MODEL: RefCell<Option<Tiles>> = const { RefCell::new(None) }; }
+
+    #[no_mangle]
+    pub fn init_tiles(n: usize, offset: f32) -> bool {
+        if !Tiles::supports(n, offset) {
+            return false;
+        }
+        MODEL.with(|slot| {
+            let mut state = slot.borrow_mut();
+            // Wasm memory cannot shrink after a temporary second grid.
+            state.take();
+            *state = Some(Tiles::new(n, offset));
+        });
+        true
+    }
+
+    #[no_mangle]
+    pub fn step_tiles() -> *const i32 {
+        MODEL.with(|slot| {
+            let mut state = slot.borrow_mut();
+            let tiles = state.as_mut().unwrap();
+            tiles.advance();
+            tiles.frame().as_ptr()
+        })
+    }
+
+    #[no_mangle]
+    pub fn active_cells() -> usize {
+        MODEL.with(|slot| slot.borrow().as_ref().unwrap().active())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    include!("adaptive-tests.rs");
+}

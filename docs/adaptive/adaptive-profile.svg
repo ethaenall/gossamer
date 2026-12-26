@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 896 428" width="896" height="428" role="img" aria-labelledby="title desc">
+<title id="title">Crater profile at 1.5 seconds</title>
+<desc id="desc">Height along the middle row. The two grids differ by 0.00 scene units at the first sample right of center.</desc>
+<rect width="896" height="428" fill="#091d26" rx="16"/>
+<g font-family="system-ui,sans-serif" fill="#b7cbd1" font-size="17">
+<text x="34" y="44" fill="#f6f2e4" font-size="27" font-weight="600">The crater at 1.50 s</text>
+<text x="35" y="74">Height relative to still water</text>
+<path d="M478 37h34" stroke="#62e8dd" stroke-width="4"/><text x="522" y="43" fill="#e1f8f5">512² reference</text>
+<path d="M686 37h34" stroke="#ffb579" stroke-width="4"/><text x="730" y="43" fill="#ffe1c6">Candidate</text>
+<path stroke="#29414a" d="M80 108h768"/><text x="65" y="114" text-anchor="end">-1.5</text>
+<path stroke="#29414a" d="M80 188h768"/><text x="65" y="194" text-anchor="end">-2.0</text>
+<path stroke="#29414a" d="M80 268h768"/><text x="65" y="274" text-anchor="end">-2.5</text>
+<path stroke="#29414a" d="M80 348h768"/><text x="65" y="354" text-anchor="end">-3.0</text>
+<text x="80" y="380" text-anchor="middle">-3</text>
+<text x="208" y="380" text-anchor="middle">-2</text>
+<text x="336" y="380" text-anchor="middle">-1</text>
+<text x="464" y="380" text-anchor="middle">0</text>
+<text x="592" y="380" text-anchor="middle">1</text>
+<text x="720" y="380" text-anchor="middle">2</text>
+<text x="848" y="380" text-anchor="middle">3</text>
+<polyline points="86,243.68 98,258.63 110,275.04 122,286.53 134,298.91 146,309.47 158,315.4 170,323.2 182,327.29 194,326.59 206,327.86 218,326.56 230,317.85 242,308.25 254,301.54 266,290.55 278,269.01 290,241.13 302,215.58 314,198.52 326,191.07 338,191.57 350,197.33 362,206.3 374,216.76 386,227.59 398,238.09 410,247.55 422,255.62 434,261.99 446,266.32 458,268.45 470,268.45 482,266.32 494,261.99 506,255.62 518,247.55 530,238.09 542,227.59 554,216.76 566,206.3 578,197.33 590,191.57 602,191.07 614,198.52 626,215.58 638,241.13 650,269.01 662,290.55 674,301.54 686,308.25 698,317.85 710,326.56 722,327.86 734,326.59 746,327.29 758,323.2 770,315.4 782,309.47 794,298.91 806,286.53 818,275.04 830,258.63 842,243.68" stroke="#ffb579" stroke-width="3" fill="none"/>
+<polyline points="86,243.68 98,258.63 110,275.04 122,286.53 134,298.91 146,309.47 158,315.4 170,323.2 182,327.29 194,326.59 206,327.86 218,326.56 230,317.85 242,308.25 254,301.54 266,290.55 278,269.01 290,241.13 302,215.58 314,198.52 326,191.07 338,191.57 350,197.33 362,206.3 374,216.76 386,227.59 398,238.09 410,247.55 422,255.62 434,261.99 446,266.32 458,268.45 470,268.45 482,266.32 494,261.99 506,255.62 518,247.55 530,238.09 542,227.59 554,216.76 566,206.3 578,197.33 590,191.57 602,191.07 614,198.52 626,215.58 638,241.13 650,269.01 662,290.55 674,301.54 686,308.25 698,317.85 710,326.56 722,327.86 734,326.59 746,327.29 758,323.2 770,315.4 782,309.47 794,298.91 806,286.53 818,275.04 830,258.63 842,243.68" stroke="#62e8dd" stroke-width="3.5" fill="none"/>
+<path d="M470 268.45 V268.45" stroke="#f6f2e4" stroke-dasharray="4 3" stroke-width="2"/>
+<text x="481" y="273.45" fill="#fff7e6" font-weight="600">0.00</text>
+<text x="464" y="410" text-anchor="middle">Distance from impact along x</text>
+</g></svg>

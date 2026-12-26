@@ -58,7 +58,7 @@ export function generate() {
     /Contact\.antt: 29 declaration\(s\) admitted, 0 rejected, 0 with holes$/m,
   );
   assert.ok(summary, ok.log);
-  assert.match(ok.log, /Ocean\.antt: 13 declaration\(s\) admitted, 0 rejected, 0 with holes$/m);
+  assert.match(ok.log, /Ocean\.antt: 17 declaration\(s\) admitted, 0 rejected, 0 with holes$/m);
   // Normalization may reuse dependencies locally. The independent proof check
   // above always checks all source modules from scratch, including dependencies.
   const nf = antt(dir, ['nf', '-j', '2', file, 'rules']);
@@ -98,6 +98,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   assert.doesNotMatch(refusal, /gave up|met a bound of its own/);
   assert.match(fail.log, /Contact\.antt: 28 declaration\(s\) admitted, 1 rejected, 0 with holes$/m);
   console.log('AnTT rejected a cloth reaction that lost the last share.');
+
   // Each copy changes only the model. The same proof must now fail
   // with a counterexample in the induction step.
   for (const [fault, before, after] of [
@@ -115,7 +116,28 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
       .split(/\r?\n(?=\S)/)
       .find((line) => /Ocean\.antt:\d+:\d+: TacticRefused: in `conserved`: `omega`:/.test(line));
     assert.ok(refusal?.includes(' fails, at '), fail.log);
-    assert.match(fail.log, /Ocean\.antt: 12 declaration\(s\) admitted, 1 rejected, 0 with holes$/m);
+    assert.match(fail.log, /Ocean\.antt: 16 declaration\(s\) admitted, 1 rejected, 0 with holes$/m);
     console.log('AnTT rejected the ' + fault + ' ocean transfer.');
+  }
+
+  // Omit one coarse debit, then reconstruct a block without its third extra unit.
+  for (const [goal, before, after] of [
+    ['seam', 'eval c d 𝟘 pull', 'eval c 𝟘 𝟘 pull'],
+    ['block_sum', '(mean + extra r (I.of_nat 2))', 'mean'],
+  ]) {
+    const bad = ocean.replace(before, after);
+    assert.notEqual(bad, ocean);
+    const temp = dir + '/negative/' + goal;
+    project(temp, source, bad);
+    const fail = antt(temp, check);
+    assert.equal(fail.status, 1, fail.log);
+    const refusal = fail.log
+      .split(/\r?\n(?=\S)/)
+      .find((line) => /Ocean\.antt:\d+:\d+: TacticRefused:/.test(line)
+        && line.includes('in `' + goal + '`: `omega`:'));
+    assert.ok(refusal?.includes(' fails, at '), fail.log);
+    assert.doesNotMatch(refusal, /gave up|met a bound of its own/);
+    assert.match(fail.log, /Ocean\.antt: 16 declaration\(s\) admitted, 1 rejected, 0 with holes$/m);
+    console.log('AnTT rejected the broken ' + goal + ' rule.');
   }
 }

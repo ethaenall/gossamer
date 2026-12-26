@@ -2,7 +2,7 @@
 -- The list may visit faces in any order, including overlapping cells.
 from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌≤◌
 use native.Int as I
-from native.Int use ℤ, 𝟘, ◌+◌
+from native.Int use ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌*◌, ◌/◌
 from native.Decide use ℕ_discrete
 from std.List use List, [], ◌∷◌
 from std.Logic use ite, if_pos, if_neg
@@ -82,3 +82,27 @@ conserved n h (t ∷ ts) ok =
 -- Two cells, a repeated face and a transfer to the same cell.
 pub reachable : (s d : ℤ) → within 2 ((0, 1, s, d) ∷ (1, 1, s, d) ∷ (0, 1, s, d) ∷ [])
 reachable s d = (omega, omega, (omega, omega, (omega, omega, tt)))
+
+-- One coarse total in fine-cell units. The two half-faces carry signed
+-- amounts (a, b) then (c, d), positive toward the fine cells.
+abbrev pub reconcile : ℤ → ℤ → ℤ → ℤ → ℤ → ℤ
+reconcile total a b c d = total + eval a b 𝟘 pull + eval c d 𝟘 pull
+
+-- The coarse side sums by substep. Each fine cell sums its two receipts.
+pub seam : (total left right a b c d : ℤ) →
+    reconcile total a b c d + (left + eval a c 𝟘 push) + (right + eval b d 𝟘 push)
+      ≡ total + left + right
+seam total left right a b c d = omega I.linear
+
+-- Reconstruction gives one extra unit to each of the first r cells.
+abbrev pub extra : ℤ → ℤ → ℤ
+extra r i = I.min 𝟙 (I.max 𝟘 (r - i))
+
+-- Euclidean division rounds down even for a trough.
+pub block_sum : (a b c d : ℤ) →
+    let total = a + b + c + d in
+    let mean = total / I.of_nat 4 in
+    let r = total - I.of_nat 4 * mean in
+    (𝟘 I.≤ r) × (r I.≤ I.of_nat 3) × (I.of_nat 4 * mean + r ≡ total)
+    × ((mean + extra r 𝟘) + (mean + extra r 𝟙) + (mean + extra r (I.of_nat 2)) + mean ≡ total)
+block_sum a b c d = omega (I.linear, I.division)
