@@ -103,6 +103,88 @@ try {
       await press('reset');
       assert.equal(await page.evaluate(() => lab.sea.tick), 0);
     }
+    // Open after each drop at the same tick. A previous field must
+    // never supply the next crater's row, even on the same grid.
+    const slice = page.locator('#sliceRow');
+    const trace = page.locator('#sliceTrace');
+    assert.ok(await page.locator('#slicePanel').isHidden());
+    await page.selectOption('#grid', '192');
+    for (const offset of [0, 6]) {
+      await page.locator('#offset').fill(String(offset));
+      await page.evaluate(() => lab.advance(144));
+      await press('sliceToggle');
+      assert.equal(await slice.inputValue(), '96');
+      assert.equal(await page.locator('#slicePosition').innerText(), 'Row 96 · z +0.125');
+      const trough = offset ? '+5.875' : '-0.125';
+      assert.equal(await page.locator('#sliceTrough').innerText(), '-5.143 at x ' + trough);
+      const x = await page.locator('#troughPoint').evaluate((el) => el.cx.baseVal.value);
+      assert.equal(x, 10 * (24 + Number(trough)));
+      const points = await trace.getAttribute('points');
+      assert.equal(points.split(' ').length, 192);
+      await shot('section-' + offset);
+      await page.waitForTimeout(100);
+      assert.equal(await trace.getAttribute('points'), points);
+      await press('sliceToggle');
+    }
+    await press('sliceToggle');
+    const crater = await trace.getAttribute('points');
+    await press('run');
+    await page.waitForFunction(() => lab.sea.tick >= 150);
+    await press('run');
+    const paused = await page.evaluate(() => lab.sea.tick);
+    const held = await trace.getAttribute('points');
+    assert.notEqual(held, crater);
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(() => lab.sea.tick), paused);
+    assert.equal(await trace.getAttribute('points'), held);
+    await press('run');
+    await page.waitForFunction((tick) => lab.sea.tick > tick + 6, paused);
+    await press('run');
+    const resumed = await trace.getAttribute('points');
+    assert.notEqual(resumed, held);
+    const stopped = await page.evaluate(() => lab.sea.tick);
+    if (phone) {
+      const { width, height } = await slice.boundingBox();
+      await slice.tap({ position: { x: width * 0.25, y: height / 2 } });
+    } else {
+      await slice.press('Home');
+    }
+    const chosen = Number(await slice.inputValue());
+    assert.ok(chosen < 96);
+    assert.notEqual(await trace.getAttribute('points'), resumed);
+    const position = page.locator('#slicePosition');
+    assert.equal(await position.innerText(), 'Row ' + chosen + ' · z ' + (chosen * 0.25 - 23.875).toFixed(3));
+    assert.equal(await page.evaluate(() => lab.sea.tick), stopped);
+    await slice.press('End');
+    await slice.press('ArrowLeft');
+    // Two neighboring cells share one coarse row. Keep the original choice.
+    for (const [size, expected, z] of [[96, 95, '+23.750'], [192, 190, '+23.625']]) {
+      await page.selectOption('#grid', String(size));
+      assert.equal(await slice.inputValue(), String(expected));
+      assert.equal(await position.innerText(), 'Row ' + expected + ' · z ' + z);
+      assert.equal(await page.locator('#sliceScale').innerText(), 'Scale ±1.000');
+      const flat = (await trace.getAttribute('points')).split(' ');
+      assert.equal(flat.length, size);
+      assert.ok(flat.every((p) => p.endsWith(',80.000')));
+      for (const key of ['Crest', 'Trough'])
+        assert.equal(await page.locator('#slice' + key).innerText(), '0.000 at x ' + (24 / size - 24).toFixed(3));
+    }
+    // Escape moves the focus only if the panel had it. Space then still
+    // plays and pauses.
+    await page.locator('#offset').focus();
+    await page.keyboard.press('Escape');
+    for (const label of ['Pause', 'Resume']) {
+      await page.keyboard.press('Space');
+      if (label === 'Pause') await page.waitForFunction(() => lab.sea.tick > 0);
+      assert.equal(await page.locator('#run').innerText(), label);
+      assert.ok(await page.locator('#slicePanel').isHidden());
+    }
+    await press('sliceToggle');
+    await slice.focus();
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('#slicePanel').isHidden());
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'sliceToggle');
+    await page.locator('#offset').fill('0');
     await page.selectOption('#grid', '256');
     await page.locator('#radius').press('ArrowRight');
     await page.locator('#offset').press('ArrowLeft');
